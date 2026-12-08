@@ -50,7 +50,27 @@ class Status(StrEnum):
 
 @dataclass(frozen=True)
 class Order:
-    """A supply order as stored."""
+    """A supply order as stored.
+
+    Attributes
+    ----------
+    id
+        The order number shown to people ("Order #17").
+    channel
+        Slack's id of the channel the order was placed in (the job's
+        channel), e.g. "C0123ABCD".
+    requested_by
+        Slack's id of the person who placed it, e.g. "U0123ABCD".
+    text
+        What to order, as typed: "20 m cable 3x2.5".
+    message_ts
+        Slack's id of the bot's message showing the order (a timestamp
+        like "1765190000.000100", unique within a channel), or None until
+        the bot has posted it. A reaction event names the message it is on
+        by this id, which is how a ✅ finds its order.
+    status
+        Pending until approved, then submitted.
+    """
 
     id: int
     channel: str
@@ -65,6 +85,12 @@ class Store:
 
     Several Store objects may open the same file (one per thread or
     process); SQLite lets one of them write at a time.
+
+    Parameters
+    ----------
+    path
+        The SQLite file, created if missing. The default ":memory:" is a
+        database that lives only as long as this object (for tests).
     """
 
     def __init__(self, path: Path | str = ":memory:") -> None:
@@ -77,6 +103,20 @@ class Store:
 
         Saved before the bot posts it to Slack: a crash in between leaves an
         order nobody saw (harmless), not a message nobody can approve.
+
+        Parameters
+        ----------
+        channel
+            Slack's id of the channel the order was placed in.
+        requested_by
+            Slack's id of the person placing it.
+        text
+            What to order, as typed.
+
+        Returns
+        -------
+        Order
+            The saved order, with its new id and no message yet.
         """
         with self.db:
             row = self.db.execute(
@@ -88,8 +128,20 @@ class Store:
     def record_message(self, order_id: int, message_ts: str) -> None:
         """Remember which Slack message shows the order, so a reaction finds it.
 
-        KeyError if there is no such order: failing loudly here beats a ✅
-        that is later ignored without a trace.
+        Fails loudly for an unknown order: better than a ✅ that is later
+        ignored without a trace.
+
+        Parameters
+        ----------
+        order_id
+            The order the bot has just posted.
+        message_ts
+            Slack's id of that message (see `Order.message_ts`).
+
+        Raises
+        ------
+        KeyError
+            If there is no such order.
         """
         with self.db:
             cursor = self.db.execute(
@@ -99,14 +151,44 @@ class Store:
             raise KeyError(order_id)
 
     def order(self, order_id: int) -> Order:
-        """The order with this id; KeyError if there is none."""
+        """The order with this id.
+
+        Parameters
+        ----------
+        order_id
+            The order number.
+
+        Returns
+        -------
+        Order
+            The order as stored now.
+
+        Raises
+        ------
+        KeyError
+            If there is no such order.
+        """
         row = self.db.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
         if row is None:
             raise KeyError(order_id)
         return _order(row)
 
     def order_by_message(self, channel: str, message_ts: str) -> Order | None:
-        """The order shown by this Slack message, or None if it shows none."""
+        """The order shown by this Slack message.
+
+        Parameters
+        ----------
+        channel
+            Slack's id of the message's channel.
+        message_ts
+            Slack's id of the message (see `Order.message_ts`).
+
+        Returns
+        -------
+        Order or None
+            The order, or None if the message shows none (any other
+            message in the channel).
+        """
         row = self.db.execute(
             "SELECT * FROM orders WHERE channel = ? AND message_ts = ?", (channel, message_ts)
         ).fetchone()
@@ -115,8 +197,18 @@ class Store:
     def submit_once(self, order_id: int) -> bool:
         """Send the order to the supplier unless it was sent already.
 
-        True if this call sent it. Claiming and sending are one transaction:
-        both happen or neither.
+        Claiming and sending are one transaction: both happen or neither.
+
+        Parameters
+        ----------
+        order_id
+            The order to send.
+
+        Returns
+        -------
+        bool
+            True if this call sent it; False if it was sent before (or
+            there is no such order).
         """
         with self.db:
             if not self._claim(order_id):
@@ -131,12 +223,21 @@ class Store:
     def _claim(self, order_id: int) -> bool:
         """Mark a pending order submitted.
 
-        True if this call changed it; False if it was not pending (already
-        submitted, or no such order). Safe when several connections claim
-        the same order at once: exactly one of them gets True. Private: it
-        must run inside the caller's transaction (see below), which only
-        submit_once provides; on its own it would leave the change
-        uncommitted and hold SQLite's write lock.
+        Safe when several connections claim the same order at once: exactly
+        one of them gets True. Private: it must run inside the caller's
+        transaction (see below), which only submit_once provides; on its own
+        it would leave the change uncommitted and hold SQLite's write lock.
+
+        Parameters
+        ----------
+        order_id
+            The order to claim.
+
+        Returns
+        -------
+        bool
+            True if this call changed it; False if it was not pending
+            (already submitted, or no such order).
         """
         # One statement, not "read the status, then update it": two workers
         # can both read "pending" before either writes, and both would
@@ -150,11 +251,18 @@ class Store:
         return cursor.rowcount > 0
 
     def supplier_orders(self) -> list[tuple[int, str]]:
-        """What the supplier received: (order id, text), oldest first."""
+        """What the supplier received, oldest first.
+
+        Returns
+        -------
+        list of (int, str)
+            One (order id, text) pair per order sent.
+        """
         rows = self.db.execute("SELECT order_id, text FROM supplier_orders ORDER BY id").fetchall()
         return [(row["order_id"], row["text"]) for row in rows]
 
 
 def _order(row: sqlite3.Row) -> Order:
+    """An Order from a row of the orders table."""
     # Columns and fields share names; a column the dataclass lacks fails here.
     return Order(**(dict(row) | {"status": Status(row["status"])}))

@@ -18,6 +18,25 @@ def approve(store: Store, channel: str, message_ts: str, reaction: str, user: st
     sends it to the supplier. Every repeat returns None, so the bot stays
     silent: Slack sending the event again, a second person approving, the
     bot re-reading the history after a restart.
+
+    Parameters
+    ----------
+    store
+        The bot's database.
+    channel
+        Slack's id of the channel of the message reacted to.
+    message_ts
+        Slack's id of the message reacted to (see `Order.message_ts`).
+    reaction
+        Slack's name of the emoji, without colons: "white_check_mark" for ✅.
+    user
+        Slack's id of the person who reacted.
+
+    Returns
+    -------
+    str or None
+        The reply to post in the order's thread ("<@U123>" is how Slack
+        writes a mention of that person), or None: post nothing.
     """
     if reaction != APPROVAL_REACTION:
         return None
