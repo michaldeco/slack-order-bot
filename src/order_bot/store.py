@@ -263,6 +263,17 @@ class Store:
 
 
 def _order(row: sqlite3.Row) -> Order:
-    """An Order from a row of the orders table."""
+    """An Order from a row of the orders table.
+
+    Parameters
+    ----------
+    row
+        A row of the orders table (all columns).
+
+    Returns
+    -------
+    Order
+        The same order as a frozen dataclass.
+    """
     # Columns and fields share names; a column the dataclass lacks fails here.
     return Order(**(dict(row) | {"status": Status(row["status"])}))

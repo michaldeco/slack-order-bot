@@ -25,6 +25,17 @@ STATEMENT_BOUNDARY = (tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT)
 def code_line_numbers(source: str) -> set[int]:
     r"""Line numbers (from 1) that hold code, not blanks, comments or docstrings.
 
+    Parameters
+    ----------
+    source
+        A whole Python file.
+
+    Returns
+    -------
+    set of int
+        The numbers of its code lines; a statement over several lines
+        counts every line.
+
     Examples
     --------
     >>> sorted(code_line_numbers("'A docstring.'\n\n# a comment\nx = 1  # one\n"))
@@ -45,18 +56,61 @@ def code_line_numbers(source: str) -> set[int]:
 
 
 def git(*args: str) -> str:
-    """Output of a git command (raises if it fails)."""
+    """Output of a git command.
+
+    Parameters
+    ----------
+    *args
+        The git arguments, e.g. "diff", "--name-only", base.
+
+    Returns
+    -------
+    str
+        What git printed.
+
+    Raises
+    ------
+    subprocess.CalledProcessError
+        If git fails (e.g. not a git repository, unknown branch).
+    """
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
 
 def old_source(base: str, path: str) -> str:
-    """The file as it was at base; empty if it didn't exist there (added on the branch)."""
+    """The file as it was at base.
+
+    Parameters
+    ----------
+    base
+        The commit to compare with (where the branch left main).
+    path
+        The file, relative to the repository root.
+
+    Returns
+    -------
+    str
+        Its text at base; empty if it didn't exist there (added on the branch).
+    """
     shown = subprocess.run(["git", "show", f"{base}:{path}"], capture_output=True, text=True)
     return shown.stdout if shown.returncode == 0 else ""
 
 
 def changed_line_numbers(base: str, path: str) -> tuple[set[int], set[int]]:
-    """Lines removed (numbered in base) and added (numbered on disk) in one file."""
+    """Lines removed and added in one file since base.
+
+    Parameters
+    ----------
+    base
+        The commit to compare with.
+    path
+        The file, relative to the repository root.
+
+    Returns
+    -------
+    tuple of (set of int, set of int)
+        Removed lines (numbered as in base) and added lines (numbered as
+        on disk now).
+    """
     removed: set[int] = set()
     added: set[int] = set()
     for line in git("diff", "-U0", base, "--", path).splitlines():
@@ -69,6 +123,17 @@ def changed_line_numbers(base: str, path: str) -> tuple[set[int], set[int]]:
 
 def hunk_lines(span: str) -> set[int]:
     """The line numbers of a hunk header part such as "-12,3" or "+7".
+
+    Parameters
+    ----------
+    span
+        One side of a git diff hunk header: sign, first line, and an
+        optional count (missing means 1).
+
+    Returns
+    -------
+    set of int
+        The lines it covers; empty for a count of 0 (nothing on that side).
 
     Examples
     --------

@@ -34,7 +34,21 @@ line-length = 100
 target-version = "py314"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "SIM", "D"]
+select = [
+    "E", "F", "W", "I", "B", "UP", "SIM", "D",
+    # Docstring sections must match the code: a Returns section when the
+    # function returns a value, Raises for each exception it raises (and
+    # none it doesn't), Yields for generators. The D rules above only check
+    # how sections are written, not that they are there. Not DOC502 ("a
+    # documented exception is never raised"): it counts only `raise` in the
+    # function itself, but an exception a called function raises for us
+    # (subprocess.run(check=True)) belongs in Raises too (2026-12-08).
+    "DOC201", "DOC202", "DOC402", "DOC403", "DOC501",
+]
+# The DOC rules are still a ruff "preview"; turn preview on only for the
+# rules named exactly above, so no other rule changes behaviour.
+preview = true
+explicit-preview-rules = true
 # Summaries describe what a function gives ("The order with this id..."),
 # not commands ("Return the order...").
 ignore = ["D401"]
@@ -44,7 +58,7 @@ convention = "numpy"
 
 [tool.ruff.lint.per-file-ignores]
 # Test names say what they check; docstrings only where a case needs words.
-"tests/*" = ["D"]
+"tests/*" = ["D", "DOC"]
 
 [tool.mypy]
 python_version = "3.14"
