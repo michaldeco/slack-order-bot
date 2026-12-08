@@ -1,0 +1,72 @@
+# Plan: a supply-order Slack bot that survives real conditions
+
+**Why this bot:** an Upwork posting (2026-12-05, a 7-person US electrical
+contractor) describes about 11 small Python services behind a Slack bot:
+job closeouts, photo checks, supply-house orders, lookups in their
+field-service software. The services poll Slack from a hosted machine that
+sleeps when idle, which causes stale records, delayed orders, missed photos
+and rate-limit bursts after each wake-up. They want an audit, a review of
+the move to an always-on server, and part-time oversight. This bot copies
+the riskiest part of such a system at a tiny scale: supply orders, where a
+bug costs real money.
+
+## What it does
+
+1. A technician orders in a job channel: `/order 20 m cable 3x2.5`.
+2. The bot posts the order and asks for approval.
+3. A ✅ reaction on the order message approves it.
+4. The bot submits it to the supplier (a fake: a local table) **exactly
+   once** and confirms in the thread: "Order #17 sent to the supplier."
+5. It stays correct when things go wrong: a reaction added twice, an event
+   Slack sends again, the bot stopped and restarted with approvals waiting.
+
+## How it is tested
+
+| Layer | How | What it proves |
+|---|---|---|
+| Automated tests (pytest, no Slack) | The logic is separate from Slack; tests feed it events: the same approval twice, a resent event, a restart with approvals waiting | Exactly-once orders, catch-up, ordering; repeatable in seconds |
+| Real Slack (by hand) | A free Slack workspace; the bot runs locally in Socket Mode (no server, no public address) | It really works: approve, stop the bot, approve again, restart, watch it catch up |
+
+## Pull requests
+
+About 200 changed code lines each (src and tests; docs, docstrings and
+comments don't count: `make loc`).
+
+| PR | What | Code lines (src + tests) | Status |
+|---|---|---|---|
+| 0. Skeleton | uv project, Makefile (test, lint, format, types, `loc`), README, `.env` example, this plan | ~20 (mostly config, not counted) | done |
+| 1. Orders and exactly-once | Order and its states, SQLite store, approve → submit once to a fake supplier, processed event IDs; tests for double approval and repeated events. Exercise: the idempotency check | ~100 + ~100 | planned |
+| 2. Slack wiring | `slack_bolt` in Socket Mode: `/order` posts the order, the ✅ reaction approves it, a reply in the thread; acknowledge within Slack's 3 seconds; tests with a fake Slack client | ~110 + ~80 | planned |
+| 3. Catch-up after a restart | On start, read what was approved while the bot was down, process it in order, back off on rate limits (Retry-After); tests with a fake history and a fake "slow down" response | ~120 + ~100 | planned |
+| 4. Always on | systemd unit, a heartbeat or health log line, README "operating it" | ~40 + ~20 | planned |
+
+Total about 700–800 code lines, roughly two days. A proposal for the
+posting can go out after PR 2 (a working bot) or PR 3 (catch-up, the
+posting's main pain point).
+
+## Observations (2026-12-08)
+
+- **Approval by reaction, not by button.** Slack has two kinds of input:
+  messages and reactions, which stay in the channel history and can be read
+  back later; and interactions (button clicks, menus), which exist only as
+  a live event. A click while the bot is down is lost: Slack shows the user
+  an error and never sends it again. A bot that must catch up after
+  downtime has to take its decisions from the history, so approval is a ✅
+  reaction. Probably why the posting mentions "picking up orders approved
+  in Slack DMs": a problem they have met.
+- **Exactly once needs an ID per action.** Slack sends an event again if
+  the bot doesn't acknowledge it within 3 seconds, and a bot catching up
+  after downtime may see an approval it already handled. Each submission
+  is keyed by something stable (the approved order), recorded when done,
+  and skipped if already recorded: doing it twice has the same effect as
+  once (idempotent). For an electrician, a double order is real money and a
+  confused supplier.
+- **Keep Slack out of the logic.** The core takes plain events ("order
+  17 approved, event X") and returns actions ("submit order 17", "reply
+  this"); a thin layer translates to and from Slack. That makes the core
+  testable without Slack, and it is an audit point in itself: logic
+  tangled with Slack calls can only be tested by clicking.
+- **Polling vs events.** The client's services poll Slack; the Events API
+  or Socket Mode pushes events instead, so nothing is polled while idle and
+  nothing bursts on wake-up. Catch-up still needs reading the history once
+  after downtime, paced to Slack's rate limits.

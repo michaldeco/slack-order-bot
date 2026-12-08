@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Slack tokens and local settings: never committed (copy .env.example)
+.env
+
+# The bot's local database (orders, processed events)
+*.sqlite3
+
+# IDE settings (JetBrains)
+.idea/
