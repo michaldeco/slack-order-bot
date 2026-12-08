@@ -1,14 +1,10 @@
 import sqlite3
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from order_bot.store import Status, Store
-
-
-@pytest.fixture
-def store():
-    return Store()
 
 
 def test_new_order_is_pending_without_a_message(store):
@@ -86,18 +82,15 @@ def test_simultaneous_submissions_send_once(tmp_path):
     order = Store(path).add_order("C1", "U1", "cable")
     workers = 10
     start = threading.Barrier(workers)
-    results: list[bool] = []
 
-    def submit():
+    def submit(_):
         store = Store(path)
-        start.wait()
-        results.append(store.submit_once(order.id))
+        start.wait()  # all connections open: now they race
+        return store.submit_once(order.id)
 
-    threads = [threading.Thread(target=submit) for _ in range(workers)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    # map re-raises a worker's exception here, instead of losing it.
+    with ThreadPoolExecutor(workers) as pool:
+        results = list(pool.map(submit, range(workers)))
 
     assert sorted(results) == [False] * (workers - 1) + [True]
     assert Store(path).supplier_orders() == [(order.id, "cable")]

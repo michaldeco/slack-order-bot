@@ -22,7 +22,10 @@ CREATE TABLE IF NOT EXISTS orders (
     text TEXT NOT NULL,
     -- Slack's id of the bot's message showing the order; NULL until posted.
     message_ts TEXT,
-    status TEXT NOT NULL DEFAULT 'pending',
+    -- The workflow state; supplier_orders below is what was actually sent.
+    -- Kept apart on purpose: with a real supplier, "claimed" comes before
+    -- "sent" (an outbox, docs/PLAN.md).
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'submitted')),
     UNIQUE (channel, message_ts)
 );
 -- What the supplier received, in the order it arrived (id). UNIQUE is a
@@ -153,11 +156,5 @@ class Store:
 
 
 def _order(row: sqlite3.Row) -> Order:
-    return Order(
-        id=row["id"],
-        channel=row["channel"],
-        requested_by=row["requested_by"],
-        text=row["text"],
-        message_ts=row["message_ts"],
-        status=Status(row["status"]),
-    )
+    # Columns and fields share names; a column the dataclass lacks fails here.
+    return Order(**(dict(row) | {"status": Status(row["status"])}))
