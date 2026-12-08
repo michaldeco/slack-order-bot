@@ -36,7 +36,7 @@ comments don't count: `make loc`).
 |---|---|---|---|
 | 0. Skeleton | uv project, Makefile (test, lint, format, types, `loc`), README, `.env` example, this plan | ~20 (mostly config, not counted) | done |
 | 1. Orders and exactly-once | Order and its states, SQLite store, approve → submit once to a fake supplier; tests for a resent event, two approvers, a restart, ten simultaneous approvals, a failed send. Exercise: the atomic claim | ~100 + ~100 (210) | done (#1) |
-| 2a. Jobs and the worker | Slack payloads → plain jobs (`/order`, `reaction_added`); one worker thread owns the database and handles jobs in arrival order; Slack behind a one-method interface (a fake in tests); a failed job is logged, the worker goes on; tests can't reach the network. Exercise: `reaction_job` | ~110 + ~60 (200) | in review |
+| 2a. Tasks and the worker | Slack payloads → plain tasks (`/order`, `reaction_added`); one worker thread owns the database and handles tasks in arrival order; Slack behind a one-method interface (a fake in tests); a failed task is logged, the worker goes on; tests can't reach the network. Exercise: `reaction_task` | ~110 + ~60 (200) | in review |
 | 2b. Slack wiring | `slack_bolt` in Socket Mode: handlers acknowledge and queue; the real poster (`chat_postMessage`); `make run`; the Slack app manifest and setup steps; tests dispatch fake payloads through bolt; check in real Slack how `/order` text arrives (escaped or not) before posting it back | ~40 + ~40 | planned |
 | 3. Catch-up after a restart | On start, read what was approved while the bot was down, process it in order, back off on rate limits (Retry-After); retry failed Slack posts with back-off and repair what retries can't (see "Slack posts can fail" below); tests with a fake history, a fake "slow down" response and failing posts | ~120 + ~100 | planned |
 | 4. Always on | systemd unit, a heartbeat or health log line, README "operating it" | ~40 + ~20 | planned |
@@ -94,7 +94,7 @@ posting's main pain point).
   of the 3-second window. Events still in the queue when the bot dies are
   recovered by the catch-up (PR 3), which reads the history.
 - **Slack posts can fail after a database change (review of #3,
-  2026-12-08).** A job that changes the database and then posts to Slack
+  2026-12-08).** A task that changes the database and then posts to Slack
   is two steps that can't share a transaction, like the real supplier
   above. Three cases, all left for PR 3:
   1. An order is sent to the supplier, but the confirmation post fails:
@@ -113,7 +113,7 @@ posting's main pain point).
   acknowledgements, and nothing is done. systemd's restart-on-failure
   doesn't help, because the process hasn't failed. So the worker opens
   the database at startup (a bad path stops the bot loudly), survives
-  failed jobs, and PR 4's heartbeat must come from the worker thread
+  failed tasks, and PR 4's heartbeat must come from the worker thread
   itself, not from the process.
 - **User text in the bot's messages (review of #3, 2026-12-08).** The
   order text is posted back as typed. If Slack passes `<!channel>` through

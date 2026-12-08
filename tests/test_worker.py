@@ -4,7 +4,7 @@ import sqlite3
 import pytest
 
 from order_bot.approval import APPROVAL_REACTION
-from order_bot.jobs import NewOrder, Reaction
+from order_bot.tasks import NewOrder, Reaction
 from order_bot.worker import Worker, handle
 from tests.fakes import FakeSlack
 
@@ -16,7 +16,7 @@ def slack():
 
 @pytest.fixture
 def worker(tmp_path, slack):
-    """A started worker on a database file; each test stops it to finish its jobs."""
+    """A started worker on a database file; each test stops it to finish its tasks."""
     worker = Worker(tmp_path / "bot.sqlite3", slack)
     worker.start()
     return worker
@@ -64,7 +64,7 @@ def test_a_failed_job_does_not_stop_the_worker(worker, slack, caplog):
     worker.stop()
     [post] = slack.posts
     assert "sockets" in post.text
-    assert "job failed" in caplog.text
+    assert "task failed" in caplog.text
 
 
 def test_a_database_that_cannot_be_opened_stops_the_start(tmp_path, slack):

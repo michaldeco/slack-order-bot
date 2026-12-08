@@ -1,8 +1,8 @@
-"""One thread does all the work, one job at a time, in arrival order.
+"""One thread does all the work, one task at a time, in arrival order.
 
-Slack handlers only put jobs on the queue (answering Slack within its 3
+Slack handlers only put tasks on the queue (answering Slack within its 3
 seconds); the worker does the slow part. Only the worker uses the database,
-so the SQLite connection never crosses threads, and jobs never overlap: an
+so the SQLite connection never crosses threads, and tasks never overlap: an
 order is always recorded before a reaction to it is handled.
 """
 
@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Protocol
 
 from order_bot.approval import approval_request, approve
-from order_bot.jobs import Job, NewOrder, Reaction
 from order_bot.store import Store
+from order_bot.tasks import NewOrder, Reaction, Task
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +43,8 @@ class Slack(Protocol):
         ...
 
 
-def handle(store: Store, slack: Slack, job: Job) -> None:
-    """Do one job.
+def handle(store: Store, slack: Slack, task: Task) -> None:
+    """Do one task.
 
     Parameters
     ----------
@@ -52,11 +52,11 @@ def handle(store: Store, slack: Slack, job: Job) -> None:
         The bot's database.
     slack
         Where messages go.
-    job
+    task
         A new order (save it, post it for approval) or a reaction (approve
         the order if it is a first ✅, and reply in its thread).
     """
-    match job:
+    match task:
         case NewOrder(channel, user, text):
             order = store.add_order(channel, user, text)
             ts = slack.post(channel, approval_request(order))
@@ -81,7 +81,7 @@ class Worker:
     def __init__(self, db_path: Path | str, slack: Slack) -> None:
         self.db_path = db_path
         self.slack = slack
-        self.jobs: queue.Queue[Job] = queue.Queue()
+        self.tasks: queue.Queue[Task] = queue.Queue()
         # Set by the worker thread once its database is open (or failed to).
         self.ready: Future[None] = Future()
         self.thread = threading.Thread(target=self._run, name="worker", daemon=True)
@@ -101,39 +101,39 @@ class Worker:
         self.thread.start()
         self.ready.result()  # re-raises the thread's error here
 
-    def submit(self, job: Job) -> None:
-        """Queue a job; returns at once (safe from any thread).
+    def submit(self, task: Task) -> None:
+        """Queue a task; returns at once (safe from any thread).
 
         Parameters
         ----------
-        job
+        task
             The work to do.
 
         Raises
         ------
         queue.ShutDown
-            If the worker was stopped: a late job fails loudly instead of
+            If the worker was stopped: a late task fails loudly instead of
             waiting forever in a queue nobody reads.
         """
-        self.jobs.put(job)
+        self.tasks.put(task)
 
     def stop(self) -> None:
-        """Finish the jobs queued so far, then stop.
+        """Finish the tasks queued so far, then stop.
 
         Call once, after start(): before it, there is no thread to wait for
         and join() raises RuntimeError. Only main() starts and stops the
         worker, so this is documented rather than checked (2026-12-08).
         """
-        self.jobs.shutdown()  # no new jobs; the queued ones are still handed out
+        self.tasks.shutdown()  # no new tasks; the queued ones are still handed out
         self.thread.join()
 
     def _run(self) -> None:
-        """The worker thread: do queued jobs one at a time until stopped.
+        """The worker thread: do queued tasks one at a time until stopped.
 
         Opens the database here, so the SQLite connection is created and
         used in this thread only, and tells start() how that went. Waits on
         the queue while it is empty (no polling: an idle bot costs
-        nothing). After stop(), finishes the queued jobs and returns. A job
+        nothing). After stop(), finishes the queued tasks and returns. A task
         that raises is logged and skipped, so one failure can't stop the
         bot.
         """
@@ -146,14 +146,14 @@ class Worker:
         try:
             while True:
                 try:
-                    job = self.jobs.get()
+                    task = self.tasks.get()
                 except queue.ShutDown:  # stopped, and nothing left to do
                     return
                 try:
-                    handle(store, self.slack, job)
+                    handle(store, self.slack, task)
                 except Exception:
-                    # One failed job (Slack down, a bug) must not kill the
+                    # One failed task (Slack down, a bug) must not kill the
                     # worker: the bot would look online and do nothing.
-                    logger.exception("job failed: %s", job)
+                    logger.exception("task failed: %s", task)
         finally:
             store.close()

@@ -1,7 +1,10 @@
-"""The work the bot does, as plain values: Slack's payloads turned into jobs.
+"""The work the bot does, as plain values: Slack's payloads turned into tasks.
 
 Slack sends large JSON payloads; the worker needs a few fields of each.
 Converting at the edge keeps Slack's shapes out of the worker and its tests.
+
+Called tasks, not jobs (renamed 2026-12-08): for an electrical contractor a
+"job" is work at a customer's site, with its own Slack channel.
 """
 
 from dataclasses import dataclass
@@ -49,12 +52,12 @@ class Reaction:
     user: str
 
 
-type Job = NewOrder | Reaction
+type Task = NewOrder | Reaction
 """Anything the worker handles."""
 
 
-def order_job(command: dict[str, Any]) -> NewOrder | None:
-    """The job for a `/order` slash command.
+def order_task(command: dict[str, Any]) -> NewOrder | None:
+    """The task for a `/order` slash command.
 
     Parameters
     ----------
@@ -65,7 +68,7 @@ def order_job(command: dict[str, Any]) -> NewOrder | None:
     Returns
     -------
     NewOrder or None
-        The job, or None if nothing was typed after `/order`.
+        The task, or None if nothing was typed after `/order`.
     """
     text = command.get("text", "").strip()
     if not text:
@@ -73,8 +76,8 @@ def order_job(command: dict[str, Any]) -> NewOrder | None:
     return NewOrder(channel=command["channel_id"], user=command["user_id"], text=text)
 
 
-def reaction_job(event: dict[str, Any]) -> Reaction | None:
-    """The job for a `reaction_added` event.
+def reaction_task(event: dict[str, Any]) -> Reaction | None:
+    """The task for a `reaction_added` event.
 
     Parameters
     ----------
@@ -95,7 +98,7 @@ def reaction_job(event: dict[str, Any]) -> Reaction | None:
     Returns
     -------
     Reaction or None
-        The job, or None if the reaction is not on a message.
+        The task, or None if the reaction is not on a message.
     """
     item = event.get("item")
 
