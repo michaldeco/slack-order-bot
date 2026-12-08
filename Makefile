@@ -13,8 +13,9 @@ format: ## Fix what ruff can fix (e.g. import order), then format with black
 	uv run ruff check --fix --exit-zero .
 	uv run black .
 
-lint: ## Check code with ruff, without changing files
+lint: ## Check code with ruff and docstring coverage with interrogate, without changing files
 	uv run ruff check .
+	uv run interrogate src scripts
 
 format-check: ## Check formatting with black, without changing files
 	uv run black --check .

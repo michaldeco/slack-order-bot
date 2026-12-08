@@ -98,6 +98,10 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
 
+    def close(self) -> None:
+        """Close the database connection; the Store can't be used after."""
+        self.db.close()
+
     def add_order(self, channel: str, requested_by: str, text: str) -> Order:
         """A new pending order.
 

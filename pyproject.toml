@@ -20,6 +20,7 @@ module-name = "order_bot"
 [dependency-groups]
 dev = [
     "black>=26.10.1",
+    "interrogate>=1.7.0",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
@@ -75,3 +76,12 @@ disallow_untyped_defs = true
 testpaths = ["src", "tests", "scripts"]
 # Run the Examples sections of docstrings as tests, so they stay true.
 addopts = "--doctest-modules"
+
+[tool.interrogate]
+# Every module, class and function needs a docstring, private ones too
+# (ruff's D rules only ask for public names). __init__ is documented in its
+# class docstring (numpy convention). Tests are exempt, as from the D rules.
+fail-under = 100
+ignore-init-method = true
+ignore-nested-functions = false
+exclude = ["tests"]

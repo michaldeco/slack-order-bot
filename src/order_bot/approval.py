@@ -5,10 +5,30 @@ the reply it returns. Keeping Slack out makes every case testable in
 seconds: a resent event, two people approving at once, a restart.
 """
 
-from order_bot.store import Store
+from order_bot.store import Order, Store
 
 APPROVAL_REACTION = "white_check_mark"
 """Slack's name for the ✅ emoji: the reaction that approves an order."""
+
+
+def approval_request(order: Order) -> str:
+    """The message showing a new order and asking for approval.
+
+    Parameters
+    ----------
+    order
+        The order just placed.
+
+    Returns
+    -------
+    str
+        The text the bot posts in the order's channel ("<@U123>" is how
+        Slack writes a mention of that person).
+    """
+    return (
+        f"Order #{order.id}: {order.text} (requested by <@{order.requested_by}>)."
+        " React with ✅ to approve."
+    )
 
 
 def approve(store: Store, channel: str, message_ts: str, reaction: str, user: str) -> str | None:
