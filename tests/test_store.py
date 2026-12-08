@@ -36,15 +36,14 @@ def test_order_found_by_its_message(store):
     assert store.order_by_message("C2", "1765190000.000100") is None
 
 
-def test_claim_succeeds_once(store):
-    order = store.add_order("C1", "U1", "cable")
-    assert store.claim(order.id)
-    assert not store.claim(order.id)
-    assert store.order(order.id).status is Status.SUBMITTED
+def test_recording_the_message_of_an_unknown_order_raises(store):
+    with pytest.raises(KeyError):
+        store.record_message(99, "1765190000.000100")
 
 
-def test_claim_of_unknown_order_fails(store):
-    assert not store.claim(99)
+def test_submitting_an_unknown_order_sends_nothing(store):
+    assert not store.submit_once(99)
+    assert store.supplier_orders() == []
 
 
 def test_submit_once_sends_one_supplier_order(store):
@@ -52,6 +51,15 @@ def test_submit_once_sends_one_supplier_order(store):
     assert store.submit_once(order.id)
     assert not store.submit_once(order.id)
     assert store.supplier_orders() == [(order.id, "cable")]
+    assert store.order(order.id).status is Status.SUBMITTED
+
+
+def test_supplier_orders_are_listed_in_arrival_order(store):
+    first = store.add_order("C1", "U1", "cable")
+    second = store.add_order("C1", "U1", "sockets")
+    store.submit_once(second.id)
+    store.submit_once(first.id)
+    assert store.supplier_orders() == [(second.id, "sockets"), (first.id, "cable")]
 
 
 def test_a_failed_send_leaves_the_order_pending(store):

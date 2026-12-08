@@ -35,7 +35,7 @@ comments don't count: `make loc`).
 | PR | What | Code lines (src + tests) | Status |
 |---|---|---|---|
 | 0. Skeleton | uv project, Makefile (test, lint, format, types, `loc`), README, `.env` example, this plan | ~20 (mostly config, not counted) | done |
-| 1. Orders and exactly-once | Order and its states, SQLite store, approve → submit once to a fake supplier; tests for a resent event, two approvers, a restart, ten simultaneous approvals, a failed send. Exercise: the atomic claim | ~100 + ~100 (203) | in review |
+| 1. Orders and exactly-once | Order and its states, SQLite store, approve → submit once to a fake supplier; tests for a resent event, two approvers, a restart, ten simultaneous approvals, a failed send. Exercise: the atomic claim | ~100 + ~100 (214) | in review |
 | 2. Slack wiring | `slack_bolt` in Socket Mode: `/order` posts the order, the ✅ reaction approves it, a reply in the thread; acknowledge within Slack's 3 seconds; tests with a fake Slack client | ~110 + ~80 | planned |
 | 3. Catch-up after a restart | On start, read what was approved while the bot was down, process it in order, back off on rate limits (Retry-After); tests with a fake history and a fake "slow down" response | ~120 + ~100 | planned |
 | 4. Always on | systemd unit, a heartbeat or health log line, README "operating it" | ~40 + ~20 | planned |
@@ -75,7 +75,7 @@ posting's main pain point).
   order id) that the supplier deduplicates, and retry until confirmed.
   Worth asking about in an audit: does their supply-house API accept one?
 - **Keep Slack out of the logic.** The core takes plain events ("order
-  17 approved, event X") and returns actions ("submit order 17", "reply
+  17 approved by U2") and returns actions ("submit order 17", "reply
   this"); a thin layer translates to and from Slack. That makes the core
   testable without Slack, and it is an audit point in itself: logic
   tangled with Slack calls can only be tested by clicking.
@@ -83,3 +83,12 @@ posting's main pain point).
   or Socket Mode pushes events instead, so nothing is polled while idle and
   nothing bursts on wake-up. Catch-up still needs reading the history once
   after downtime, paced to Slack's rate limits.
+- **Threads: one worker owns the database (for PR 2, 2026-12-08).**
+  slack_bolt runs event handlers on a thread pool, and an SQLite
+  connection may only be used by the thread that opened it. Plan: each
+  handler only acknowledges the event (within Slack's 3 seconds) and puts
+  it on a queue; one worker thread takes events off the queue in order and
+  is the only one using the Store. That also gives the ordering the posting
+  asks for ("per-conversation ordering") and keeps slow supplier calls out
+  of the 3-second window. Events still in the queue when the bot dies are
+  recovered by the catch-up (PR 3), which reads the history.

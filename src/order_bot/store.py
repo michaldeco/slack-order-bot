@@ -25,10 +25,13 @@ CREATE TABLE IF NOT EXISTS orders (
     status TEXT NOT NULL DEFAULT 'pending',
     UNIQUE (channel, message_ts)
 );
--- What the supplier received. The primary key is a second safety net: a
--- second row for the same order fails instead of ordering twice.
+-- What the supplier received, in the order it arrived (id). UNIQUE is a
+-- second safety net: a second row for the same order fails instead of
+-- ordering twice. (Not order_id INTEGER PRIMARY KEY: that would make it the
+-- rowid, and rows would sort by order number, not by arrival.)
 CREATE TABLE IF NOT EXISTS supplier_orders (
-    order_id INTEGER PRIMARY KEY REFERENCES orders (id),
+    id INTEGER PRIMARY KEY,
+    order_id INTEGER NOT NULL UNIQUE REFERENCES orders (id),
     text TEXT NOT NULL,
     received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -80,9 +83,17 @@ class Store:
         return _order(row)
 
     def record_message(self, order_id: int, message_ts: str) -> None:
-        """Remember which Slack message shows the order, so a reaction finds it."""
+        """Remember which Slack message shows the order, so a reaction finds it.
+
+        KeyError if there is no such order: failing loudly here beats a ✅
+        that is later ignored without a trace.
+        """
         with self.db:
-            self.db.execute("UPDATE orders SET message_ts = ? WHERE id = ?", (message_ts, order_id))
+            cursor = self.db.execute(
+                "UPDATE orders SET message_ts = ? WHERE id = ?", (message_ts, order_id)
+            )
+        if cursor.rowcount == 0:
+            raise KeyError(order_id)
 
     def order(self, order_id: int) -> Order:
         """The order with this id; KeyError if there is none."""
@@ -105,7 +116,7 @@ class Store:
         both happen or neither.
         """
         with self.db:
-            if not self.claim(order_id):
+            if not self._claim(order_id):
                 return False
             self.db.execute(
                 "INSERT INTO supplier_orders (order_id, text) SELECT id, text FROM orders"
@@ -114,12 +125,15 @@ class Store:
             )
         return True
 
-    def claim(self, order_id: int) -> bool:
+    def _claim(self, order_id: int) -> bool:
         """Mark a pending order submitted.
 
         True if this call changed it; False if it was not pending (already
         submitted, or no such order). Safe when several connections claim
-        the same order at once: exactly one of them gets True.
+        the same order at once: exactly one of them gets True. Private: it
+        must run inside the caller's transaction (see below), which only
+        submit_once provides; on its own it would leave the change
+        uncommitted and hold SQLite's write lock.
         """
         # One statement, not "read the status, then update it": two workers
         # can both read "pending" before either writes, and both would
@@ -134,9 +148,7 @@ class Store:
 
     def supplier_orders(self) -> list[tuple[int, str]]:
         """What the supplier received: (order id, text), oldest first."""
-        rows = self.db.execute(
-            "SELECT order_id, text FROM supplier_orders ORDER BY rowid"
-        ).fetchall()
+        rows = self.db.execute("SELECT order_id, text FROM supplier_orders ORDER BY id").fetchall()
         return [(row["order_id"], row["text"]) for row in rows]
 
 
