@@ -87,15 +87,40 @@ class Worker:
         self.thread = threading.Thread(target=self._run, name="worker", daemon=True)
 
     def start(self) -> None:
-        """Start working through the queue."""
+        """Check that the database opens, then start working through the queue.
+
+        The check runs here, in the caller's thread: a bad path or missing
+        permissions stop the bot at startup with the error, instead of
+        killing the worker thread unseen (the bot would look online and do
+        nothing).
+
+        Raises
+        ------
+        sqlite3.Error
+            If the database can't be opened.
+        """
+        Store(self.db_path).close()
         self.thread.start()
 
     def submit(self, job: Job) -> None:
-        """Queue a job; returns at once (safe from any thread)."""
+        """Queue a job; returns at once (safe from any thread).
+
+        A job submitted after stop() stays in the queue and is never done.
+
+        Parameters
+        ----------
+        job
+            The work to do.
+        """
         self.jobs.put(job)
 
     def stop(self) -> None:
-        """Finish the jobs queued so far, then stop."""
+        """Finish the jobs queued so far, then stop.
+
+        Call once, after start(): before it, there is no thread to wait for
+        and join() raises RuntimeError. Only main() starts and stops the
+        worker, so this is documented rather than checked (2026-12-08).
+        """
         self.jobs.put(None)
         self.thread.join()
 
@@ -109,10 +134,13 @@ class Worker:
         is logged and skipped, so one failure can't stop the bot.
         """
         store = Store(self.db_path)  # opened here: the connection stays in this thread
-        while (job := self.jobs.get()) is not None:
-            try:
-                handle(store, self.slack, job)
-            except Exception:
-                # One failed job (Slack down, a bug) must not kill the
-                # worker: the bot would look online and do nothing.
-                logger.exception("job failed: %s", job)
+        try:
+            while (job := self.jobs.get()) is not None:
+                try:
+                    handle(store, self.slack, job)
+                except Exception:
+                    # One failed job (Slack down, a bug) must not kill the
+                    # worker: the bot would look online and do nothing.
+                    logger.exception("job failed: %s", job)
+        finally:
+            store.close()

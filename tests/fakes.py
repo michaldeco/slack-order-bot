@@ -18,10 +18,15 @@ class FakeSlack:
     posts: list[Post] = field(default_factory=list)
     failures: int = 0  # how many posts fail before posting works
 
+    @staticmethod
+    def ts(number: int) -> str:
+        """The ts this fake gives its n-th post (counting from 1)."""
+        return f"1765190000.{number:06d}"
+
     def post(self, channel: str, text: str, thread_ts: str | None = None) -> str:
         if self.failures:
             self.failures -= 1
             raise ConnectionError("Slack is down")
-        ts = f"1765190000.{len(self.posts) + 1:06d}"
+        ts = self.ts(len(self.posts) + 1)
         self.posts.append(Post(channel, text, thread_ts, ts))
         return ts

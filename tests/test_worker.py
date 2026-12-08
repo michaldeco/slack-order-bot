@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from order_bot.approval import APPROVAL_REACTION
@@ -50,9 +52,9 @@ def test_the_worker_does_queued_jobs_in_order(tmp_path, slack):
     worker = Worker(tmp_path / "bot.sqlite3", slack)
     worker.start()
     worker.submit(NewOrder("C1", "U1", "cable"))
-    worker.submit(Reaction("C1", "1765190000.000001", APPROVAL_REACTION, "U2"))
+    worker.submit(Reaction("C1", FakeSlack.ts(1), APPROVAL_REACTION, "U2"))
     worker.stop()
-    assert [post.thread_ts for post in slack.posts] == [None, "1765190000.000001"]
+    assert [post.thread_ts for post in slack.posts] == [None, FakeSlack.ts(1)]
 
 
 def test_a_failed_job_does_not_stop_the_worker(tmp_path, slack, caplog):
@@ -65,3 +67,10 @@ def test_a_failed_job_does_not_stop_the_worker(tmp_path, slack, caplog):
     [post] = slack.posts
     assert "sockets" in post.text
     assert "job failed" in caplog.text
+
+
+def test_a_database_that_cannot_be_opened_stops_the_start(tmp_path, slack):
+    worker = Worker(tmp_path / "missing folder" / "bot.sqlite3", slack)
+    with pytest.raises(sqlite3.OperationalError):
+        worker.start()
+    assert not worker.thread.is_alive()
