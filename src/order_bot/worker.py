@@ -100,6 +100,14 @@ class Worker:
         self.thread.join()
 
     def _run(self) -> None:
+        """The worker thread: do queued jobs one at a time until stopped.
+
+        Opens the database here, so the SQLite connection is created and
+        used in this thread only. Waits on the queue while it is empty
+        (no polling: an idle bot costs nothing). Stops at the None that
+        stop() queues, after the jobs queued before it. A job that raises
+        is logged and skipped, so one failure can't stop the bot.
+        """
         store = Store(self.db_path)  # opened here: the connection stays in this thread
         while (job := self.jobs.get()) is not None:
             try:
