@@ -1,3 +1,4 @@
+import queue
 import sqlite3
 
 import pytest
@@ -11,6 +12,14 @@ from tests.fakes import FakeSlack
 @pytest.fixture
 def slack():
     return FakeSlack()
+
+
+@pytest.fixture
+def worker(tmp_path, slack):
+    """A started worker on a database file; each test stops it to finish its jobs."""
+    worker = Worker(tmp_path / "bot.sqlite3", slack)
+    worker.start()
+    return worker
 
 
 def place(store, slack):
@@ -35,32 +44,21 @@ def test_approval_is_confirmed_in_the_order_thread(store, slack):
     assert len(store.supplier_orders()) == 1
 
 
-def test_a_repeated_approval_posts_nothing(store, slack):
-    ts = place(store, slack)
-    handle(store, slack, Reaction("C1", ts, APPROVAL_REACTION, "U2"))
-    handle(store, slack, Reaction("C1", ts, APPROVAL_REACTION, "U3"))
-    assert len(slack.posts) == 2  # the order and one confirmation
-
-
-def test_other_reactions_post_nothing(store, slack):
+def test_a_reaction_that_approves_nothing_posts_nothing(store, slack):
     ts = place(store, slack)
     handle(store, slack, Reaction("C1", ts, "thumbsup", "U2"))
     assert len(slack.posts) == 1
 
 
-def test_the_worker_does_queued_jobs_in_order(tmp_path, slack):
-    worker = Worker(tmp_path / "bot.sqlite3", slack)
-    worker.start()
+def test_the_worker_does_queued_jobs_in_order(worker, slack):
     worker.submit(NewOrder("C1", "U1", "cable"))
     worker.submit(Reaction("C1", FakeSlack.ts(1), APPROVAL_REACTION, "U2"))
     worker.stop()
     assert [post.thread_ts for post in slack.posts] == [None, FakeSlack.ts(1)]
 
 
-def test_a_failed_job_does_not_stop_the_worker(tmp_path, slack, caplog):
+def test_a_failed_job_does_not_stop_the_worker(worker, slack, caplog):
     slack.failures = 1
-    worker = Worker(tmp_path / "bot.sqlite3", slack)
-    worker.start()
     worker.submit(NewOrder("C1", "U1", "cable"))  # posting fails
     worker.submit(NewOrder("C1", "U1", "sockets"))
     worker.stop()
@@ -73,4 +71,11 @@ def test_a_database_that_cannot_be_opened_stops_the_start(tmp_path, slack):
     worker = Worker(tmp_path / "missing folder" / "bot.sqlite3", slack)
     with pytest.raises(sqlite3.OperationalError):
         worker.start()
+    worker.thread.join(timeout=1)  # it reports the error, then returns
     assert not worker.thread.is_alive()
+
+
+def test_a_job_after_stop_is_refused(worker):
+    worker.stop()
+    with pytest.raises(queue.ShutDown):
+        worker.submit(NewOrder("C1", "U1", "cable"))

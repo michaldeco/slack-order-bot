@@ -2,6 +2,9 @@
 
 from dataclasses import dataclass, field
 
+MESSAGE = "1765190000.000100"
+"""Slack's id of a message showing an order (see Order.message_ts)."""
+
 
 @dataclass(frozen=True)
 class Post:

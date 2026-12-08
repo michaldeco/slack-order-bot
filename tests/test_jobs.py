@@ -1,6 +1,7 @@
 import pytest
 
 from order_bot.jobs import NewOrder, Reaction, order_job, reaction_job
+from tests.fakes import MESSAGE
 
 
 def command(text):
@@ -16,19 +17,16 @@ def test_an_empty_order_is_no_job(text):
     assert order_job(command(text)) is None
 
 
-def reaction_event(item_type):
-    item = {"type": item_type, "channel": "C1", "ts": "1765190000.000100"}
-    if item_type != "message":
-        item = {"type": item_type, "file": "F1"}  # files have no channel or ts
+def reaction_event(item):
     return {"type": "reaction_added", "user": "U2", "reaction": "white_check_mark", "item": item}
 
 
 def test_a_reaction_on_a_message_is_a_job():
-    assert reaction_job(reaction_event("message")) == Reaction(
-        "C1", "1765190000.000100", "white_check_mark", "U2"
-    )
+    item = {"type": "message", "channel": "C1", "ts": MESSAGE}
+    assert reaction_job(reaction_event(item)) == Reaction("C1", MESSAGE, "white_check_mark", "U2")
 
 
 @pytest.mark.parametrize("item_type", ["file", "file_comment"])
 def test_a_reaction_on_a_file_is_no_job(item_type):
-    assert reaction_job(reaction_event(item_type)) is None
+    item = {"type": item_type, "file": "F1"}  # files have no channel or ts
+    assert reaction_job(reaction_event(item)) is None

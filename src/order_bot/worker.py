@@ -9,10 +9,11 @@ order is always recorded before a reaction to it is handled.
 import logging
 import queue
 import threading
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Protocol
 
-from order_bot.approval import approve
+from order_bot.approval import approval_request, approve
 from order_bot.jobs import Job, NewOrder, Reaction
 from order_bot.store import Store
 
@@ -58,10 +59,7 @@ def handle(store: Store, slack: Slack, job: Job) -> None:
     match job:
         case NewOrder(channel, user, text):
             order = store.add_order(channel, user, text)
-            ts = slack.post(
-                channel,
-                f"Order #{order.id}: {text} (requested by <@{user}>). React with ✅ to approve.",
-            )
+            ts = slack.post(channel, approval_request(order))
             store.record_message(order.id, ts)
         case Reaction(channel, message_ts, reaction, user):
             reply = approve(store, channel, message_ts, reaction, user)
@@ -83,34 +81,39 @@ class Worker:
     def __init__(self, db_path: Path | str, slack: Slack) -> None:
         self.db_path = db_path
         self.slack = slack
-        self.jobs: queue.Queue[Job | None] = queue.Queue()  # None: stop
+        self.jobs: queue.Queue[Job] = queue.Queue()
+        # Set by the worker thread once its database is open (or failed to).
+        self.ready: Future[None] = Future()
         self.thread = threading.Thread(target=self._run, name="worker", daemon=True)
 
     def start(self) -> None:
-        """Check that the database opens, then start working through the queue.
+        """Start the worker thread, and wait until its database is open.
 
-        The check runs here, in the caller's thread: a bad path or missing
-        permissions stop the bot at startup with the error, instead of
-        killing the worker thread unseen (the bot would look online and do
-        nothing).
+        Waiting here makes a bad path or missing permissions stop the bot at
+        startup with the error, instead of killing the worker thread unseen
+        (the bot would look online and do nothing).
 
         Raises
         ------
         sqlite3.Error
-            If the database can't be opened.
+            If the worker thread can't open the database.
         """
-        Store(self.db_path).close()
         self.thread.start()
+        self.ready.result()  # re-raises the thread's error here
 
     def submit(self, job: Job) -> None:
         """Queue a job; returns at once (safe from any thread).
-
-        A job submitted after stop() stays in the queue and is never done.
 
         Parameters
         ----------
         job
             The work to do.
+
+        Raises
+        ------
+        queue.ShutDown
+            If the worker was stopped: a late job fails loudly instead of
+            waiting forever in a queue nobody reads.
         """
         self.jobs.put(job)
 
@@ -121,21 +124,31 @@ class Worker:
         and join() raises RuntimeError. Only main() starts and stops the
         worker, so this is documented rather than checked (2026-12-08).
         """
-        self.jobs.put(None)
+        self.jobs.shutdown()  # no new jobs; the queued ones are still handed out
         self.thread.join()
 
     def _run(self) -> None:
         """The worker thread: do queued jobs one at a time until stopped.
 
         Opens the database here, so the SQLite connection is created and
-        used in this thread only. Waits on the queue while it is empty
-        (no polling: an idle bot costs nothing). Stops at the None that
-        stop() queues, after the jobs queued before it. A job that raises
-        is logged and skipped, so one failure can't stop the bot.
+        used in this thread only, and tells start() how that went. Waits on
+        the queue while it is empty (no polling: an idle bot costs
+        nothing). After stop(), finishes the queued jobs and returns. A job
+        that raises is logged and skipped, so one failure can't stop the
+        bot.
         """
-        store = Store(self.db_path)  # opened here: the connection stays in this thread
         try:
-            while (job := self.jobs.get()) is not None:
+            store = Store(self.db_path)
+        except BaseException as error:
+            self.ready.set_exception(error)
+            return
+        self.ready.set_result(None)
+        try:
+            while True:
+                try:
+                    job = self.jobs.get()
+                except queue.ShutDown:  # stopped, and nothing left to do
+                    return
                 try:
                     handle(store, self.slack, job)
                 except Exception:

@@ -2,9 +2,8 @@ import pytest
 
 from order_bot.approval import APPROVAL_REACTION, approve
 from order_bot.store import Status
+from tests.fakes import MESSAGE
 
-MESSAGE = "1765190000.000100"
-"""Slack's id of the bot's message showing the order (see Order.message_ts)."""
 OTHER_MESSAGE = "1765190999.000200"
 
 
