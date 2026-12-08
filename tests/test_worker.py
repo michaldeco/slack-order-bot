@@ -1,3 +1,4 @@
+import logging
 import queue
 import sqlite3
 
@@ -79,3 +80,10 @@ def test_a_job_after_stop_is_refused(worker):
     worker.stop()
     with pytest.raises(queue.ShutDown):
         worker.submit(NewOrder("C1", "U1", "cable"))
+
+
+def test_a_new_order_is_logged_when_placed_and_posted(store, slack, caplog):
+    caplog.set_level(logging.INFO, logger="order_bot")
+    ts = place(store, slack)
+    assert "order #1 placed by U1 in C1: '20 m cable'" in caplog.text
+    assert f"order #1 posted as message {ts}" in caplog.text

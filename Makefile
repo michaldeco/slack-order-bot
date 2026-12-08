@@ -1,7 +1,7 @@
 # Development commands. Run `make` or `make help` for the list.
 
 .DEFAULT_GOAL := help
-.PHONY: help test format lint format-check typecheck validate loc
+.PHONY: help test format lint format-check typecheck validate loc run
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -28,3 +28,5 @@ validate: lint format-check typecheck test ## Lint, check formatting and types, 
 loc: ## Changed code lines on this branch against main (PR size; docs and docstrings don't count)
 	uv run python scripts/code_lines.py
 
+run: ## Run the bot (Socket Mode; tokens from .env, see .env.example); make run LOG_LEVEL=DEBUG logs every event
+	uv run --env-file .env order-bot

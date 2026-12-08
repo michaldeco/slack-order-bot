@@ -1,0 +1,31 @@
+# The Slack app, described once: paste this when creating the app
+# ("From a manifest", see README.md). Socket Mode: the bot connects to
+# Slack itself, so it needs no public web address.
+display_information:
+  name: Order Bot
+  description: Supply orders for job channels, approved with a ✅ reaction
+features:
+  bot_user:
+    display_name: Order Bot
+    always_online: false
+  slash_commands:
+    - command: /order
+      description: Order supplies for this job
+      usage_hint: 20 m cable 3x2.5
+      should_escape: false
+oauth_config:
+  scopes:
+    bot:
+      - commands # receive /order
+      - chat:write # post orders and confirmations
+      - reactions:read # receive reaction_added events
+      - channels:history # read a channel's history (catch-up after downtime, PR 3)
+settings:
+  event_subscriptions:
+    bot_events:
+      - reaction_added
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

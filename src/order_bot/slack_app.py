@@ -1,0 +1,184 @@
+"""The Slack side: receive commands and reactions, post messages.
+
+Runs in Socket Mode: the bot opens a connection to Slack and receives
+events through it, so it needs no public web address (it runs on a laptop
+as well as on a server). Start it with `make run` (tokens from .env).
+"""
+
+import logging
+import os
+import queue
+import signal
+from collections.abc import Callable
+from typing import Any
+
+from slack_bolt import Ack, App
+from slack_bolt.adapter.socket_mode import SocketModeHandler
+from slack_sdk import WebClient
+
+from order_bot.tasks import Task, order_task, reaction_task
+from order_bot.worker import Worker
+
+DEFAULT_DB = "order-bot.sqlite3"
+"""The database file when ORDER_BOT_DB is not set (in the working directory)."""
+
+USAGE = "What should I order? For example: `/order 20 m cable 3x2.5`"
+RESTARTING = "The bot is restarting, please try again in a minute."
+
+logger = logging.getLogger(__name__)
+
+
+class SlackPoster:
+    """Posts messages with Slack's Web API (the worker's `Slack`).
+
+    Parameters
+    ----------
+    client
+        Slack's API client, signed in with the bot token.
+    """
+
+    def __init__(self, client: WebClient) -> None:
+        self.client = client
+
+    def post(self, channel: str, text: str, thread_ts: str | None = None) -> str:
+        """Post a message and return its `ts` (see `Slack.post`).
+
+        Parameters
+        ----------
+        channel
+            Slack's id of the channel.
+        text
+            The message.
+        thread_ts
+            Reply in the thread of this message (a Slack thread, see
+            `Slack.post`); None posts to the channel.
+
+        Returns
+        -------
+        str
+            Slack's id of the new message.
+        """
+        response = self.client.chat_postMessage(channel=channel, text=text, thread_ts=thread_ts)
+        return response["ts"]
+
+
+def register(app: App, submit: Callable[[Task], None]) -> None:
+    """Connect Slack's events to the queue.
+
+    The handlers only turn a payload into a task and queue it, which takes
+    microseconds; Slack gets its acknowledgement well within 3 seconds and
+    has no reason to send the event again.
+
+    Parameters
+    ----------
+    app
+        The bolt app receiving Slack's events.
+    submit
+        Where tasks go: the worker's queue.
+    """
+
+    @app.command("/order")
+    def on_order(ack: Ack, command: dict[str, Any]) -> None:
+        """`/order <text>`: queue a new order, or explain the command if empty.
+
+        Slack requires ack() within 3 seconds for every slash command; the
+        text given to it is shown only to the person who typed the command.
+        """
+        task = order_task(command)
+        logger.debug(
+            "/order from %s in %s: %r",
+            command["user_id"],
+            command["channel_id"],
+            command.get("text", ""),
+        )
+        if task is None:
+            ack(USAGE)
+            return
+        # Queue first, then acknowledge: Slack never stores a command, so
+        # one acknowledged and then lost would be lost for good.
+        try:
+            submit(task)
+        except queue.ShutDown:
+            ack(RESTARTING)
+            return
+        ack()
+
+    @app.event("reaction_added")
+    def on_reaction(event: dict[str, Any]) -> None:
+        """A reaction on any message the bot can see: queue it.
+
+        Every reaction comes here, not only ✅; the worker decides what
+        approves an order. bolt acknowledges events itself.
+        """
+        task = reaction_task(event)
+        ts = event["item"].get("ts")  # files have none
+        logger.debug("reaction %s by %s on %s", event["reaction"], event["user"], ts)
+        if task is None:
+            return
+        try:
+            submit(task)
+        except queue.ShutDown:
+            # The reaction stays on the message: the catch-up after the
+            # restart finds it (PR 3).
+            logger.warning("reaction during shutdown, left for the catch-up: %s", task)
+
+
+def required_env(name: str) -> str:
+    """The value of a required environment variable.
+
+    Parameters
+    ----------
+    name
+        The variable, e.g. "SLACK_BOT_TOKEN".
+
+    Returns
+    -------
+    str
+        Its value.
+
+    Raises
+    ------
+    SystemExit
+        If it is not set or empty: stops the bot with a hint, before
+        anything has started.
+    """
+    value = os.environ.get(name)
+    if not value:
+        raise SystemExit(f"{name} is not set: copy .env.example to .env and fill it in (README).")
+    return value
+
+
+def main() -> None:
+    """Run the bot until Ctrl+C or SIGTERM, then shut down cleanly.
+
+    Shutting down: the Slack connection closes first (no new events), then
+    the worker finishes the tasks already queued. A command arriving
+    meanwhile is answered "restarting, try again"; a reaction is left for
+    the catch-up after the restart.
+    """
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    # LOG_LEVEL=DEBUG shows every event and why it was ignored, for our
+    # package only: Slack's libraries at DEBUG log whole requests.
+    logging.getLogger("order_bot").setLevel(os.environ.get("LOG_LEVEL", "INFO").upper())
+    bot_token, app_token = required_env("SLACK_BOT_TOKEN"), required_env("SLACK_APP_TOKEN")
+    app = App(token=bot_token)
+    worker = Worker(os.environ.get("ORDER_BOT_DB", DEFAULT_DB), SlackPoster(app.client))
+    register(app, worker.submit)
+    handler = SocketModeHandler(app, app_token)
+    # systemd, kill and docker stop send SIGTERM: shut down as for Ctrl+C.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    worker.start()
+    try:
+        handler.start()  # blocks until Ctrl+C or SIGTERM
+    except KeyboardInterrupt:
+        pass  # the normal way to stop: no traceback
+    finally:
+        # Finishing takes milliseconds; a second Ctrl+C now could cut a task
+        # in half (an order posted, its message id not saved), so ignore it.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        logger.info("stopping: finishing queued tasks (Ctrl+C is ignored now)")
+        handler.close()
+        worker.stop()

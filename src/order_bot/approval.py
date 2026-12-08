@@ -5,10 +5,41 @@ the reply it returns. Keeping Slack out makes every case testable in
 seconds: a resent event, two people approving at once, a restart.
 """
 
+import logging
+
 from order_bot.store import Order, Store
+
+logger = logging.getLogger(__name__)
 
 APPROVAL_REACTION = "white_check_mark"
 """Slack's name for the ✅ emoji: the reaction that approves an order."""
+
+
+def slack_escaped(text: str) -> str:
+    """Text shown as typed in a Slack message, never as Slack's markup.
+
+    Slack reads `<...>` as mentions and links: `<!channel>` in a message
+    notifies the whole channel. Its message format reserves three
+    characters, replaced by their escapes. Tested in real Slack on
+    2026-12-08: an order "<!channel> test" pinged the channel.
+
+    Parameters
+    ----------
+    text
+        Text someone typed (e.g. an order).
+
+    Returns
+    -------
+    str
+        The same text with &, < and > escaped.
+
+    Examples
+    --------
+    >>> slack_escaped("<!channel> 3 m cable & plugs")
+    '&lt;!channel&gt; 3 m cable &amp; plugs'
+    """
+    # & first: escaping it last would escape the & of "&lt;" again.
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def approval_request(order: Order) -> str:
@@ -26,7 +57,7 @@ def approval_request(order: Order) -> str:
         Slack writes a mention of that person).
     """
     return (
-        f"Order #{order.id}: {order.text} (requested by <@{order.requested_by}>)."
+        f"Order #{order.id}: {slack_escaped(order.text)} (requested by <@{order.requested_by}>)."
         " React with ✅ to approve."
     )
 
@@ -58,9 +89,17 @@ def approve(store: Store, channel: str, message_ts: str, reaction: str, user: st
         The reply to post in the order's thread ("<@U123>" is how Slack
         writes a mention of that person), or None: post nothing.
     """
+    # Every way out is logged with its reason: "the bot ignored my ✅"
+    # can then be answered from the log, without reading code.
     if reaction != APPROVAL_REACTION:
+        logger.debug("reaction %s on %s ignored: not ✅", reaction, message_ts)
         return None
     order = store.order_by_message(channel, message_ts)
-    if order is None or not store.submit_once(order.id):
+    if order is None:
+        logger.debug("✅ on %s ignored: no order shows this message", message_ts)
         return None
+    if not store.submit_once(order.id):
+        logger.debug("✅ on order #%d ignored: already submitted", order.id)
+        return None
+    logger.info("order #%d approved by %s, sent to the supplier", order.id, user)
     return f"Order #{order.id} sent to the supplier (approved by <@{user}>)."
