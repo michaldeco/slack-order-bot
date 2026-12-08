@@ -60,5 +60,6 @@ pending orders at startup.
   order was sent once).
 - React with another emoji, or ✅ on any other message: nothing happens.
 - `/order` with no text: a hint only you can see.
-- `/order <!channel> test & <b>`: how Slack passes special characters
-  through (see "User text in the bot's messages" in docs/PLAN.md).
+- `/order <!channel> test & <b>`: the order is shown exactly as typed,
+  and nobody is notified (see "User text in the bot's messages" in
+  docs/PLAN.md).

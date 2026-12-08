@@ -2,7 +2,7 @@ import logging
 
 import pytest
 
-from order_bot.approval import APPROVAL_REACTION, approve
+from order_bot.approval import APPROVAL_REACTION, approval_request, approve
 from order_bot.store import Status
 from tests.fakes import MESSAGE
 
@@ -78,3 +78,11 @@ def test_every_ignored_reaction_is_logged_with_its_reason(
     caplog.clear()
     approve(store, "C1", message, reaction, "U3")
     assert f"ignored: {reason}" in caplog.text
+
+
+def test_order_text_cannot_ping_the_channel(store):
+    order = store.add_order("C1", "U1", "<!channel> test & <b>")
+    request = approval_request(order)
+    assert "&lt;!channel&gt; test &amp; &lt;b&gt;" in request
+    assert "<!channel>" not in request
+    assert "<@U1>" in request  # the bot's own mention stays markup

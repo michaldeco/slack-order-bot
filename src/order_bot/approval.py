@@ -15,6 +15,33 @@ APPROVAL_REACTION = "white_check_mark"
 """Slack's name for the ✅ emoji: the reaction that approves an order."""
 
 
+def slack_escaped(text: str) -> str:
+    """Text shown as typed in a Slack message, never as Slack's markup.
+
+    Slack reads `<...>` as mentions and links: `<!channel>` in a message
+    notifies the whole channel. Its message format reserves three
+    characters, replaced by their escapes. Tested in real Slack on
+    2026-12-08: an order "<!channel> test" pinged the channel.
+
+    Parameters
+    ----------
+    text
+        Text someone typed (e.g. an order).
+
+    Returns
+    -------
+    str
+        The same text with &, < and > escaped.
+
+    Examples
+    --------
+    >>> slack_escaped("<!channel> 3 m cable & plugs")
+    '&lt;!channel&gt; 3 m cable &amp; plugs'
+    """
+    # & first: escaping it last would escape the & of "&lt;" again.
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def approval_request(order: Order) -> str:
     """The message showing a new order and asking for approval.
 
@@ -30,7 +57,7 @@ def approval_request(order: Order) -> str:
         Slack writes a mention of that person).
     """
     return (
-        f"Order #{order.id}: {order.text} (requested by <@{order.requested_by}>)."
+        f"Order #{order.id}: {slack_escaped(order.text)} (requested by <@{order.requested_by}>)."
         " React with ✅ to approve."
     )
 

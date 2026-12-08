@@ -111,7 +111,8 @@ def register(app: App, submit: Callable[[Task], None]) -> None:
         approves an order. bolt acknowledges events itself.
         """
         task = reaction_task(event)
-        logger.debug("reaction %s by %s on %s", event["reaction"], event["user"], event["item"])
+        ts = event["item"].get("ts")  # files have none
+        logger.debug("reaction %s by %s on %s", event["reaction"], event["user"], ts)
         if task is None:
             return
         try:
