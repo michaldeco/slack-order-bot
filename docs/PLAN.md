@@ -36,12 +36,13 @@ comments don't count: `make loc`).
 |---|---|---|---|
 | 0. Skeleton | uv project, Makefile (test, lint, format, types, `loc`), README, `.env` example, this plan | ~20 (mostly config, not counted) | done |
 | 1. Orders and exactly-once | Order and its states, SQLite store, approve → submit once to a fake supplier; tests for a resent event, two approvers, a restart, ten simultaneous approvals, a failed send. Exercise: the atomic claim | ~100 + ~100 (210) | done (#1) |
-| 2. Slack wiring | `slack_bolt` in Socket Mode: `/order` posts the order, the ✅ reaction approves it, a reply in the thread; acknowledge within Slack's 3 seconds; tests with a fake Slack client | ~110 + ~80 | planned |
+| 2a. Jobs and the worker | Slack payloads → plain jobs (`/order`, `reaction_added`); one worker thread owns the database and handles jobs in arrival order; Slack behind a one-method interface (a fake in tests); a failed job is logged, the worker goes on; tests can't reach the network. Exercise: `reaction_job` | ~110 + ~60 (168) | in review |
+| 2b. Slack wiring | `slack_bolt` in Socket Mode: handlers acknowledge and queue; the real poster (`chat_postMessage`); `make run`; the Slack app manifest and setup steps; tests dispatch fake payloads through bolt | ~40 + ~40 | planned |
 | 3. Catch-up after a restart | On start, read what was approved while the bot was down, process it in order, back off on rate limits (Retry-After); tests with a fake history and a fake "slow down" response | ~120 + ~100 | planned |
 | 4. Always on | systemd unit, a heartbeat or health log line, README "operating it" | ~40 + ~20 | planned |
 
 Total about 700–800 code lines, roughly two days. A proposal for the
-posting can go out after PR 2 (a working bot) or PR 3 (catch-up, the
+posting can go out after PR 2b (a working bot) or PR 3 (catch-up, the
 posting's main pain point).
 
 ## Observations (2026-12-08)
