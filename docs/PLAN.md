@@ -35,7 +35,7 @@ comments don't count: `make loc`).
 | PR | What | Code lines (src + tests) | Status |
 |---|---|---|---|
 | 0. Skeleton | uv project, Makefile (test, lint, format, types, `loc`), README, `.env` example, this plan | ~20 (mostly config, not counted) | done |
-| 1. Orders and exactly-once | Order and its states, SQLite store, approve → submit once to a fake supplier, processed event IDs; tests for double approval and repeated events. Exercise: the idempotency check | ~100 + ~100 | planned |
+| 1. Orders and exactly-once | Order and its states, SQLite store, approve → submit once to a fake supplier; tests for a resent event, two approvers, a restart, ten simultaneous approvals, a failed send. Exercise: the atomic claim | ~100 + ~100 (214) | in review |
 | 2. Slack wiring | `slack_bolt` in Socket Mode: `/order` posts the order, the ✅ reaction approves it, a reply in the thread; acknowledge within Slack's 3 seconds; tests with a fake Slack client | ~110 + ~80 | planned |
 | 3. Catch-up after a restart | On start, read what was approved while the bot was down, process it in order, back off on rate limits (Retry-After); tests with a fake history and a fake "slow down" response | ~120 + ~100 | planned |
 | 4. Always on | systemd unit, a heartbeat or health log line, README "operating it" | ~40 + ~20 | planned |
@@ -54,15 +54,28 @@ posting's main pain point).
   downtime has to take its decisions from the history, so approval is a ✅
   reaction. Probably why the posting mentions "picking up orders approved
   in Slack DMs": a problem they have met.
-- **Exactly once needs an ID per action.** Slack sends an event again if
-  the bot doesn't acknowledge it within 3 seconds, and a bot catching up
-  after downtime may see an approval it already handled. Each submission
-  is keyed by something stable (the approved order), recorded when done,
-  and skipped if already recorded: doing it twice has the same effect as
-  once (idempotent). For an electrician, a double order is real money and a
-  confused supplier.
+- **Exactly once is a property of the order, not of the event.** Slack
+  sends an event again if the bot doesn't acknowledge it within 3 seconds,
+  and a bot catching up after downtime may see an approval it already
+  handled; deduplicating event IDs catches those. But two people adding ✅
+  to the same order are two different events, so the guarantee sits on the
+  order: "submit only if still pending", checked and changed in one SQL
+  statement. Doing it twice then has the same effect as once (idempotent),
+  and event IDs add nothing (dropped 2026-12-08). For an electrician, a
+  double order is real money and a confused supplier.
+- **Check and change in one step.** "Read the status, then update" lets two
+  workers both read "pending" and both submit; a test with ten simultaneous
+  approvals catches it (checked 2026-12-08: the naive version fails).
+  `UPDATE ... WHERE status = 'pending'` and "did a row change?" is atomic.
+- **A real supplier can't join our transaction.** Here the fake supplier is
+  a table in the same SQLite file, so claiming and sending commit together.
+  With a supplier's API, a crash between "claimed" and "sent" leaves an
+  order claimed but never sent, or sent but not recorded. The usual answer:
+  record the intent first (an outbox), send with an idempotency key (the
+  order id) that the supplier deduplicates, and retry until confirmed.
+  Worth asking about in an audit: does their supply-house API accept one?
 - **Keep Slack out of the logic.** The core takes plain events ("order
-  17 approved, event X") and returns actions ("submit order 17", "reply
+  17 approved by U2") and returns actions ("submit order 17", "reply
   this"); a thin layer translates to and from Slack. That makes the core
   testable without Slack, and it is an audit point in itself: logic
   tangled with Slack calls can only be tested by clicking.
@@ -70,3 +83,12 @@ posting's main pain point).
   or Socket Mode pushes events instead, so nothing is polled while idle and
   nothing bursts on wake-up. Catch-up still needs reading the history once
   after downtime, paced to Slack's rate limits.
+- **Threads: one worker owns the database (for PR 2, 2026-12-08).**
+  slack_bolt runs event handlers on a thread pool, and an SQLite
+  connection may only be used by the thread that opened it. Plan: each
+  handler only acknowledges the event (within Slack's 3 seconds) and puts
+  it on a queue; one worker thread takes events off the queue in order and
+  is the only one using the Store. That also gives the ordering the posting
+  asks for ("per-conversation ordering") and keeps slow supplier calls out
+  of the 3-second window. Events still in the queue when the bot dies are
+  recovered by the catch-up (PR 3), which reads the history.
