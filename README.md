@@ -35,10 +35,20 @@ You need a Slack workspace where you may install apps; a free one works
    paste both tokens.
 5. **A channel for a job.** In Slack, create a channel (e.g.
    `#job-test`) and invite the bot: `/invite @Order Bot`. The bot sees
-   reactions only in channels it is a member of.
+   reactions and can post only in channels it is a member of: `/order`
+   elsewhere is saved but can't be posted, and for now only the log says
+   so (`not_in_channel`; handled in PR 3, docs/PLAN.md).
 6. **Run it:** `make run`. The log shows "Bolt app is running!" when it
-   is connected; Ctrl+C stops it after finishing queued work. Orders are
-   kept in `order-bot.sqlite3` (or the file named by `ORDER_BOT_DB`).
+   is connected. Orders are kept in `order-bot.sqlite3` (or the file
+   named by `ORDER_BOT_DB`).
+
+**Stopping it.** Ctrl+C (or SIGTERM, as sent by systemd or `kill`)
+closes the Slack connection, then finishes the tasks already queued; a
+second Ctrl+C is ignored meanwhile. An `/order` arriving during those
+milliseconds is answered "restarting, try again". Anything that happens
+while the bot is not running is missed for now: Slack shows an error for
+`/order`, and a ✅ waits on its message until the catch-up (PR 3) checks
+pending orders at startup.
 
 **What to try**
 

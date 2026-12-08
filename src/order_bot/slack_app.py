@@ -7,6 +7,8 @@ as well as on a server). Start it with `make run` (tokens from .env).
 
 import logging
 import os
+import queue
+import signal
 from collections.abc import Callable
 from typing import Any
 
@@ -21,6 +23,9 @@ DEFAULT_DB = "order-bot.sqlite3"
 """The database file when ORDER_BOT_DB is not set (in the working directory)."""
 
 USAGE = "What should I order? For example: `/order 20 m cable 3x2.5`"
+RESTARTING = "The bot is restarting, please try again in a minute."
+
+logger = logging.getLogger(__name__)
 
 
 class SlackPoster:
@@ -83,8 +88,14 @@ def register(app: App, submit: Callable[[Task], None]) -> None:
         if task is None:
             ack(USAGE)
             return
+        # Queue first, then acknowledge: Slack never stores a command, so
+        # one acknowledged and then lost would be lost for good.
+        try:
+            submit(task)
+        except queue.ShutDown:
+            ack(RESTARTING)
+            return
         ack()
-        submit(task)
 
     @app.event("reaction_added")
     def on_reaction(event: dict[str, Any]) -> None:
@@ -94,26 +105,69 @@ def register(app: App, submit: Callable[[Task], None]) -> None:
         approves an order. bolt acknowledges events itself.
         """
         task = reaction_task(event)
-        if task is not None:
+        if task is None:
+            return
+        try:
             submit(task)
+        except queue.ShutDown:
+            # The reaction stays on the message: the catch-up after the
+            # restart finds it (PR 3).
+            logger.warning("reaction during shutdown, left for the catch-up: %s", task)
+
+
+def required_env(name: str) -> str:
+    """The value of a required environment variable.
+
+    Parameters
+    ----------
+    name
+        The variable, e.g. "SLACK_BOT_TOKEN".
+
+    Returns
+    -------
+    str
+        Its value.
+
+    Raises
+    ------
+    SystemExit
+        If it is not set or empty: stops the bot with a hint, before
+        anything has started.
+    """
+    value = os.environ.get(name)
+    if not value:
+        raise SystemExit(f"{name} is not set: copy .env.example to .env and fill it in (README).")
+    return value
 
 
 def main() -> None:
-    """Run the bot until Ctrl+C, then shut down without losing queued work.
+    """Run the bot until Ctrl+C or SIGTERM, then shut down cleanly.
 
-    On Ctrl+C the Slack connection closes first (no new events), then the
-    worker finishes the tasks already queued.
+    Shutting down: the Slack connection closes first (no new events), then
+    the worker finishes the tasks already queued. A command arriving
+    meanwhile is answered "restarting, try again"; a reaction is left for
+    the catch-up after the restart.
     """
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    app = App(token=os.environ["SLACK_BOT_TOKEN"])
+    bot_token, app_token = required_env("SLACK_BOT_TOKEN"), required_env("SLACK_APP_TOKEN")
+    app = App(token=bot_token)
     worker = Worker(os.environ.get("ORDER_BOT_DB", DEFAULT_DB), SlackPoster(app.client))
     register(app, worker.submit)
+    handler = SocketModeHandler(app, app_token)
+    # systemd, kill and docker stop send SIGTERM: shut down as for Ctrl+C.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     worker.start()
-    handler = SocketModeHandler(app, os.environ["SLACK_APP_TOKEN"])
     try:
-        handler.start()  # blocks until Ctrl+C
+        handler.start()  # blocks until Ctrl+C or SIGTERM
+    except KeyboardInterrupt:
+        pass  # the normal way to stop: no traceback
     finally:
+        # Finishing takes milliseconds; a second Ctrl+C now could cut a task
+        # in half (an order posted, its message id not saved), so ignore it.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        logger.info("stopping: finishing queued tasks (Ctrl+C is ignored now)")
         handler.close()
         worker.stop()

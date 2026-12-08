@@ -37,7 +37,7 @@ comments don't count: `make loc`).
 | 0. Skeleton | uv project, Makefile (test, lint, format, types, `loc`), README, `.env` example, this plan | ~20 (mostly config, not counted) | done |
 | 1. Orders and exactly-once | Order and its states, SQLite store, approve → submit once to a fake supplier; tests for a resent event, two approvers, a restart, ten simultaneous approvals, a failed send. Exercise: the atomic claim | ~100 + ~100 (210) | done (#1) |
 | 2a. Tasks and the worker | Slack payloads → plain tasks (`/order`, `reaction_added`); one worker thread owns the database and handles tasks in arrival order; Slack behind a one-method interface (a fake in tests); a failed task is logged, the worker goes on; tests can't reach the network. Exercise: `reaction_task` | ~110 + ~60 (200) | in review |
-| 2b. Slack wiring | `slack_bolt` in Socket Mode: handlers acknowledge and queue; the real poster (`chat_postMessage`); `make run`; a clean shutdown (stop taking events, finish queued tasks); the Slack app manifest and setup steps (README). Exercise: `SlackPoster.post`; tests dispatch fake payloads through bolt; check in real Slack how `/order` text arrives (escaped or not) before posting it back | ~45 + ~55 (101) | in review |
+| 2b. Slack wiring | `slack_bolt` in Socket Mode: handlers acknowledge and queue; the real poster (`chat_postMessage`); `make run`; a clean shutdown (stop taking events, finish queued tasks); the Slack app manifest and setup steps (README). Exercise: `SlackPoster.post`; tests dispatch fake payloads through bolt; check in real Slack how `/order` text arrives (escaped or not) before posting it back | ~60 + ~80 (140) | in review |
 | 3. Catch-up after a restart | On start, read what was approved while the bot was down, process it in order, back off on rate limits (Retry-After); retry failed Slack posts with back-off and repair what retries can't (see "Slack posts can fail" below); tests with a fake history, a fake "slow down" response and failing posts | ~120 + ~100 | planned |
 | 4. Always on | systemd unit, a heartbeat or health log line, README "operating it" | ~40 + ~20 | planned |
 
@@ -102,6 +102,8 @@ posting's main pain point).
      already submitted). People may order by hand again.
   2. A new order is saved, but posting it fails: the requester hears
      nothing, and the order stays pending with no message to approve.
+     Reachable in real Slack today: `/order` in a channel the bot isn't a
+     member of fails with `not_in_channel` (review of #4).
   3. The order is posted, but saving its message id fails: people see
      "React with ✅", and their ✅ is ignored.
   The usual answer: retry posts with back-off until Slack confirms
@@ -120,3 +122,19 @@ posting's main pain point).
   unescaped, an order could ping the whole channel from the bot's
   account. To check in real Slack in PR 2b before escaping anything
   (escaping text Slack already escaped would show `&amp;lt;`).
+- **Commands leave no trace; reactions do (review of #4, 2026-12-08).**
+  Slack never stores a slash command: an `/order` the bot acknowledged and
+  then lost is gone for good, so the bot queues it first and acknowledges
+  after (during shutdown it answers "restarting, try again"). A ✅ is
+  state on the message: one missed during shutdown or downtime can be
+  found later. The catch-up (PR 3) therefore re-checks pending orders
+  rather than reading whole channels: for each order still pending, ask
+  Slack who reacted to its message (`reactions.get`). Reading history is
+  then needed only to re-link an order whose message id wasn't saved;
+  check in PR 3 whether that case is worth the `channels:history`
+  permission (least privilege).
+- **Shutdown (review of #4).** systemd, `kill` and `docker stop` send
+  SIGTERM, not Ctrl+C: both run the same clean shutdown (stop taking
+  events, finish queued tasks). A second signal is ignored while
+  finishing, since cutting a task in half can leave an order posted but
+  not approvable.

@@ -1,3 +1,4 @@
+import queue
 from typing import cast
 
 import pytest
@@ -5,7 +6,7 @@ from slack_bolt import App, BoltRequest
 from slack_bolt.authorization import AuthorizeResult
 from slack_sdk import WebClient
 
-from order_bot.slack_app import USAGE, SlackPoster, register
+from order_bot.slack_app import RESTARTING, USAGE, SlackPoster, register, required_env
 from order_bot.tasks import NewOrder, Reaction
 
 
@@ -21,15 +22,23 @@ def queued():
     return []
 
 
-@pytest.fixture
-def app(queued):
+def make_app(submit):
     # process_before_response: run handlers before answering, so tests
     # needn't wait for bolt's background thread.
     app = App(
         authorize=fake_authorize, request_verification_enabled=False, process_before_response=True
     )
-    register(app, queued.append)
+    register(app, submit)
     return app
+
+
+@pytest.fixture
+def app(queued):
+    return make_app(queued.append)
+
+
+def closed_queue(task):
+    raise queue.ShutDown
 
 
 def send(app, body):
@@ -64,6 +73,22 @@ def test_a_reaction_on_a_message_is_queued(app, queued):
 def test_a_reaction_on_a_file_queues_nothing(app, queued):
     send(app, reaction({"type": "file", "file": "F1"}))
     assert queued == []
+
+
+def test_an_order_during_shutdown_is_refused_not_lost():
+    assert send(make_app(closed_queue), order_command("20 m cable")).body == RESTARTING
+
+
+def test_a_reaction_during_shutdown_is_logged(caplog):
+    item = {"type": "message", "channel": "C1", "ts": "1765190000.000100"}
+    send(make_app(closed_queue), reaction(item))
+    assert "left for the catch-up" in caplog.text
+
+
+def test_a_missing_token_stops_with_a_hint(monkeypatch):
+    monkeypatch.delenv("SLACK_APP_TOKEN", raising=False)
+    with pytest.raises(SystemExit, match="SLACK_APP_TOKEN is not set"):
+        required_env("SLACK_APP_TOKEN")
 
 
 class FakeClient:
