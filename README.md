@@ -39,7 +39,9 @@ You need a Slack workspace where you may install apps; a free one works
    elsewhere is saved but can't be posted, and for now only the log says
    so (`not_in_channel`; handled in PR 3, docs/PLAN.md).
 6. **Run it:** `make run`. The log shows "Bolt app is running!" when it
-   is connected. Orders are kept in `order-bot.sqlite3` (or the file
+   is connected, then one line per order placed, posted and approved.
+   `make run LOG_LEVEL=DEBUG` also shows every event received and why
+   one was ignored (e.g. "✅ on order #1 ignored: already submitted"). Orders are kept in `order-bot.sqlite3` (or the file
    named by `ORDER_BOT_DB`).
 
 **Stopping it.** Ctrl+C (or SIGTERM, as sent by systemd or `kill`)

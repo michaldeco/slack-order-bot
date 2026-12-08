@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 
 from order_bot.approval import APPROVAL_REACTION, approve
@@ -52,3 +54,27 @@ def test_each_order_is_approved_separately(store, order):
     assert approve(store, "C1", MESSAGE, APPROVAL_REACTION, "U2")
     assert approve(store, "C1", OTHER_MESSAGE, APPROVAL_REACTION, "U2")
     assert [order_id for order_id, _ in store.supplier_orders()] == [order.id, other.id]
+
+
+def test_an_approval_is_logged(store, order, caplog):
+    caplog.set_level(logging.INFO, logger="order_bot")
+    approve(store, "C1", MESSAGE, APPROVAL_REACTION, "U2")
+    assert f"order #{order.id} approved by U2, sent to the supplier" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("message", "reaction", "reason"),
+    [
+        (MESSAGE, "thumbsup", "not ✅"),
+        (OTHER_MESSAGE, APPROVAL_REACTION, "no order shows this message"),
+        (MESSAGE, APPROVAL_REACTION, "already submitted"),
+    ],
+)
+def test_every_ignored_reaction_is_logged_with_its_reason(
+    store, order, caplog, message, reaction, reason
+):
+    approve(store, "C1", MESSAGE, APPROVAL_REACTION, "U2")  # so a repeat is "already submitted"
+    caplog.set_level(logging.DEBUG, logger="order_bot")
+    caplog.clear()
+    approve(store, "C1", message, reaction, "U3")
+    assert f"ignored: {reason}" in caplog.text

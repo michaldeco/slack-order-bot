@@ -28,5 +28,5 @@ validate: lint format-check typecheck test ## Lint, check formatting and types, 
 loc: ## Changed code lines on this branch against main (PR size; docs and docstrings don't count)
 	uv run python scripts/code_lines.py
 
-run: ## Run the bot (Socket Mode; tokens from .env, see .env.example)
+run: ## Run the bot (Socket Mode; tokens from .env, see .env.example); make run LOG_LEVEL=DEBUG logs every event
 	uv run --env-file .env order-bot

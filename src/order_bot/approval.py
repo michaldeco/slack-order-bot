@@ -5,7 +5,11 @@ the reply it returns. Keeping Slack out makes every case testable in
 seconds: a resent event, two people approving at once, a restart.
 """
 
+import logging
+
 from order_bot.store import Order, Store
+
+logger = logging.getLogger(__name__)
 
 APPROVAL_REACTION = "white_check_mark"
 """Slack's name for the ✅ emoji: the reaction that approves an order."""
@@ -58,9 +62,17 @@ def approve(store: Store, channel: str, message_ts: str, reaction: str, user: st
         The reply to post in the order's thread ("<@U123>" is how Slack
         writes a mention of that person), or None: post nothing.
     """
+    # Every way out is logged with its reason: "the bot ignored my ✅"
+    # can then be answered from the log, without reading code.
     if reaction != APPROVAL_REACTION:
+        logger.debug("reaction %s on %s ignored: not ✅", reaction, message_ts)
         return None
     order = store.order_by_message(channel, message_ts)
-    if order is None or not store.submit_once(order.id):
+    if order is None:
+        logger.debug("✅ on %s ignored: no order shows this message", message_ts)
         return None
+    if not store.submit_once(order.id):
+        logger.debug("✅ on order #%d ignored: already submitted", order.id)
+        return None
+    logger.info("order #%d approved by %s, sent to the supplier", order.id, user)
     return f"Order #{order.id} sent to the supplier (approved by <@{user}>)."

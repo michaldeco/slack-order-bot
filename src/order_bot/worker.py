@@ -61,8 +61,10 @@ def handle(store: Store, slack: Slack, task: Task) -> None:
     match task:
         case NewOrder(channel, user, text):
             order = store.add_order(channel, user, text)
+            logger.info("order #%d placed by %s in %s: %r", order.id, user, channel, text)
             ts = slack.post(channel, approval_request(order))
             store.record_message(order.id, ts)
+            logger.info("order #%d posted as message %s", order.id, ts)
         case Reaction(channel, message_ts, reaction, user):
             reply = approve(store, channel, message_ts, reaction, user)
             if reply is not None:

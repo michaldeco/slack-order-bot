@@ -85,6 +85,12 @@ def register(app: App, submit: Callable[[Task], None]) -> None:
         text given to it is shown only to the person who typed the command.
         """
         task = order_task(command)
+        logger.debug(
+            "/order from %s in %s: %r",
+            command["user_id"],
+            command["channel_id"],
+            command.get("text", ""),
+        )
         if task is None:
             ack(USAGE)
             return
@@ -105,6 +111,7 @@ def register(app: App, submit: Callable[[Task], None]) -> None:
         approves an order. bolt acknowledges events itself.
         """
         task = reaction_task(event)
+        logger.debug("reaction %s by %s on %s", event["reaction"], event["user"], event["item"])
         if task is None:
             return
         try:
@@ -151,6 +158,9 @@ def main() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    # LOG_LEVEL=DEBUG shows every event and why it was ignored, for our
+    # package only: Slack's libraries at DEBUG log whole requests.
+    logging.getLogger("order_bot").setLevel(os.environ.get("LOG_LEVEL", "INFO").upper())
     bot_token, app_token = required_env("SLACK_BOT_TOKEN"), required_env("SLACK_APP_TOKEN")
     app = App(token=bot_token)
     worker = Worker(os.environ.get("ORDER_BOT_DB", DEFAULT_DB), SlackPoster(app.client))
