@@ -35,7 +35,7 @@ comments don't count: `make loc`).
 | PR | What | Code lines (src + tests) | Status |
 |---|---|---|---|
 | 0. Skeleton | uv project, Makefile (test, lint, format, types, `loc`), README, `.env` example, this plan | ~20 (mostly config, not counted) | done |
-| 1. Orders and exactly-once | Order and its states, SQLite store, approve → submit once to a fake supplier; tests for a resent event, two approvers, a restart, ten simultaneous approvals, a failed send. Exercise: the atomic claim | ~100 + ~100 (214) | in review |
+| 1. Orders and exactly-once | Order and its states, SQLite store, approve → submit once to a fake supplier; tests for a resent event, two approvers, a restart, ten simultaneous approvals, a failed send. Exercise: the atomic claim | ~100 + ~100 (210) | done (#1) |
 | 2. Slack wiring | `slack_bolt` in Socket Mode: `/order` posts the order, the ✅ reaction approves it, a reply in the thread; acknowledge within Slack's 3 seconds; tests with a fake Slack client | ~110 + ~80 | planned |
 | 3. Catch-up after a restart | On start, read what was approved while the bot was down, process it in order, back off on rate limits (Retry-After); tests with a fake history and a fake "slow down" response | ~120 + ~100 | planned |
 | 4. Always on | systemd unit, a heartbeat or health log line, README "operating it" | ~40 + ~20 | planned |
