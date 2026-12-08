@@ -45,7 +45,8 @@ class SlackPoster:
         text
             The message.
         thread_ts
-            Reply in the thread of this message; None posts to the channel.
+            Reply in the thread of this message (a Slack thread, see
+            `Slack.post`); None posts to the channel.
 
         Returns
         -------

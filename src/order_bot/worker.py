@@ -34,6 +34,8 @@ class Slack(Protocol):
             The message, in Slack's markup (`<@U123>` mentions a person).
         thread_ts
             Reply in the thread of this message; None posts to the channel.
+            A Slack thread: the replies collected under one message, not an
+            OS thread (the name is Slack's, kept as in its API docs).
 
         Returns
         -------
