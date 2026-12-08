@@ -7,7 +7,12 @@ authors = [
     { name = "michaldeco", email = "michal@michaldeco.com" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "slack-bolt>=1.31.0",
+]
+
+[project.scripts]
+order-bot = "order_bot.slack_app:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
