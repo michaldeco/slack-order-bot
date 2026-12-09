@@ -123,7 +123,7 @@ def test_an_unreadable_message_does_not_stop_the_catch_up(store, slack, caplog):
     slack.reactions_on[ts] = {APPROVAL_REACTION: ["U2"]}
     handle(store, slack, CatchUp())
     assert [order_id for order_id, _ in store.supplier_orders()] == [2]
-    assert "order #1 could not be checked" in caplog.text
+    assert "order #1 could not be checked: message_not_found" in caplog.text
 
 
 def test_an_order_never_posted_is_reported_by_the_catch_up(store, slack, caplog):
@@ -139,3 +139,12 @@ def test_the_catch_up_logs_what_it_found(store, slack, caplog):
     with caplog.at_level(logging.DEBUG, logger="order_bot"):
         handle(store, slack, CatchUp())
     assert "order #1 has ✅ from nobody" in caplog.text
+
+
+def test_a_failed_confirmation_in_the_catch_up_says_the_order_was_sent(store, slack, caplog):
+    ts = place(store, slack)
+    slack.reactions_on[ts] = {APPROVAL_REACTION: ["U2"]}
+    slack.failures = 1  # the confirmation post fails
+    handle(store, slack, CatchUp())
+    assert len(store.supplier_orders()) == 1
+    assert "order #1 was sent, but its confirmation failed" in caplog.text

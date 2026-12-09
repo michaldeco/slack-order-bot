@@ -39,7 +39,7 @@ comments don't count: `make loc`).
 | 2a. Tasks and the worker | Slack payloads → plain tasks (`/order`, `reaction_added`); one worker thread owns the database and handles tasks in arrival order; Slack behind a one-method interface (a fake in tests); a failed task is logged, the worker goes on; tests can't reach the network. Exercise: `reaction_task` | ~110 + ~60 (200) | done (#3) |
 | 2b. Slack wiring | `slack_bolt` in Socket Mode: handlers acknowledge and queue; the real poster (`chat_postMessage`); `make run`; a clean shutdown (stop taking events, finish queued tasks); the Slack app manifest and setup steps (README). Exercise: `SlackPoster.post`; tests dispatch fake payloads through bolt; check in real Slack how `/order` text arrives (escaped or not) before posting it back | ~75 + ~125 (200) | done (#4) |
 | 3a. Catch-up after a restart | The first task on every start: for each pending order, ask Slack who reacted (`reactions.get`), and send each ✅ found through the normal approval (the claim keeps it exactly-once); one call per pending order, not a re-read of channels; Slack's 429 "slow down" retried after Retry-After (slack_sdk's `RateLimitErrorRetryHandler`). Exercise: `SlackPoster.reactions` | ~50 + ~60 (108) | in review |
-| 3b. Failed posts | Retry failed Slack posts with back-off and repair what retries can't (see "Slack posts can fail" below): orders never posted (the catch-up already reports them), confirmations never posted. Temporary errors retried (back-off, then the catch-up, also run periodically); permanent ones (`not_in_channel`, `channel_not_found`, `is_archived`) and orders still failing after 1 hour (user, 2026-12-09): status `failed` and a DM to the requester; a rare duplicate post after a lost response accepted, no `channels:history` | ~100 + ~80 | planned |
+| 3b. Failed posts | Retry failed Slack posts with back-off and repair what retries can't (see "Slack posts can fail" below): orders never posted (the catch-up already reports them), confirmations never posted. Temporary errors retried (back-off, then the catch-up, also run periodically); permanent ones (`not_in_channel`, `channel_not_found`, `is_archived`) and orders still failing after 1 hour (user, 2026-12-09): status `failed` and a DM to the requester; a rare duplicate post after a lost response accepted, no `channels:history`. From the review of #5 (2026-12-09): run the catch-up periodically too, so an order skipped on a rate limit is retried within minutes, not at the next restart; orders nobody approves expire after `ORDER_EXPIRY_DAYS` days (env var, default 7; user, 2026-12-09): status `expired`, a note in the order's thread, left out of the catch-up, so the pending list stays small | ~100 + ~80 | planned |
 | 4. Always on | systemd unit, a heartbeat or health log line, README "operating it" | ~40 + ~20 | planned |
 
 Total about 700–800 code lines, roughly two days. A proposal for the
@@ -83,8 +83,8 @@ posting's main pain point).
   tangled with Slack calls can only be tested by clicking.
 - **Polling vs events.** The client's services poll Slack; the Events API
   or Socket Mode pushes events instead, so nothing is polled while idle and
-  nothing bursts on wake-up. Catch-up still needs reading the history once
-  after downtime, paced to Slack's rate limits.
+  nothing bursts on wake-up. Catch-up still re-reads state once after
+  downtime (each pending order's reactions), paced to Slack's rate limits.
 - **Threads: one worker owns the database (for PR 2, 2026-12-08).**
   slack_bolt runs event handlers on a thread pool, and an SQLite
   connection may only be used by the thread that opened it. Plan: each
@@ -93,7 +93,7 @@ posting's main pain point).
   is the only one using the Store. That also gives the ordering the posting
   asks for ("per-conversation ordering") and keeps slow supplier calls out
   of the 3-second window. Events still in the queue when the bot dies are
-  recovered by the catch-up (PR 3), which reads the history.
+  recovered by the catch-up (PR 3a), which re-checks pending orders.
 - **Slack posts can fail after a database change (review of #3,
   2026-12-08).** A task that changes the database and then posts to Slack
   is two steps that can't share a transaction, like the real supplier
@@ -109,8 +109,10 @@ posting's main pain point).
      "React with ✅", and their ✅ is ignored.
   The usual answer: retry posts with back-off until Slack confirms
   (Retry-After on rate limits), record which posts are done, and let the
-  catch-up repair the rest (re-post a missing confirmation, re-link an
-  order to its message from the channel history).
+  catch-up repair the rest (re-post a missing confirmation). Re-linking an
+  order to its message from the channel history was decided against
+  (2026-12-09): it needs `channels:history`; a rare duplicate post is
+  accepted instead.
 - **A dead thread in a live process (review of #3, 2026-12-08).** If the
   worker thread dies, the process keeps running: Slack still gets its
   acknowledgements, and nothing is done. systemd's restart-on-failure
@@ -133,10 +135,10 @@ posting's main pain point).
   state on the message: one missed during shutdown or downtime can be
   found later. The catch-up (PR 3) therefore re-checks pending orders
   rather than reading whole channels: for each order still pending, ask
-  Slack who reacted to its message (`reactions.get`). Reading history is
-  then needed only to re-link an order whose message id wasn't saved;
-  check in PR 3 whether that case is worth the `channels:history`
-  permission (least privilege).
+  Slack who reacted to its message (`reactions.get`). Reading history
+  would be needed only to re-link an order whose message id wasn't saved;
+  not worth the `channels:history` permission (least privilege): removed
+  from the manifest in PR 3a (2026-12-09).
 - **Slack resends missed events, for a few minutes (seen in real Slack,
   2026-12-09).** A ✅ added while the bot was down arrived as a live event
   about a minute after the restart, after the catch-up had already sent the

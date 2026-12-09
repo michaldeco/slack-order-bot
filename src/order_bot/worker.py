@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Protocol
 
 from order_bot.approval import APPROVAL_REACTION, approval_request, approve
-from order_bot.store import Store
+from order_bot.store import Status, Store
 from order_bot.tasks import CatchUp, NewOrder, Reaction, Task
 
 logger = logging.getLogger(__name__)
@@ -101,6 +101,13 @@ def catch_up(store: Store, slack: Slack) -> None:
     same path as a live one, so the exactly-once claim still decides: an
     order approved twice, or approved live while this runs, is sent once.
 
+    Runs on the worker thread like any task, so live tasks wait behind it,
+    also while a rate-limited call waits out Slack's Retry-After: arrival
+    order is kept, at the cost of a slower first minute after a restart
+    (accepted 2026-12-09). If several people reacted while the bot was down,
+    the confirmation names the first in Slack's list, which Slack doesn't
+    promise is the first to react.
+
     Parameters
     ----------
     store
@@ -118,15 +125,25 @@ def catch_up(store: Store, slack: Slack) -> None:
             continue
         try:
             approvers = slack.reactions(order.channel, order.message_ts).get(APPROVAL_REACTION, [])
-            logger.debug("catch-up: order #%d has ✅ from %s", order.id, approvers or "nobody")
+        except Exception as error:
+            # One unreadable message (deleted, the bot removed from the
+            # channel) must not stop the catch-up for the other orders. An
+            # expected case, so one line; the traceback only at DEBUG.
+            logger.warning("catch-up: order #%d could not be checked: %s", order.id, error)
+            logger.debug("details", exc_info=True)
+            continue
+        logger.debug("catch-up: order #%d has ✅ from %s", order.id, approvers or "nobody")
+        try:
             for user in approvers:
                 handle(
                     store, slack, Reaction(order.channel, order.message_ts, APPROVAL_REACTION, user)
                 )
         except Exception:
-            # One unreadable message (deleted, the bot removed from the
-            # channel) must not stop the catch-up for the other orders.
-            logger.exception("catch-up: order #%d could not be checked", order.id)
+            # Say what really happened: if the claim went through, the
+            # supplier has the order and only the confirmation is missing.
+            sent = store.order(order.id).status is Status.SUBMITTED
+            what = "was sent, but its confirmation failed" if sent else "could not be approved"
+            logger.exception("catch-up: order #%d %s", order.id, what)
 
 
 class Worker:

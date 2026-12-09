@@ -68,7 +68,7 @@ def approve(store: Store, channel: str, message_ts: str, reaction: str, user: st
     Only a ✅ on an order's message approves it, and only the first approval
     sends it to the supplier. Every repeat returns None, so the bot stays
     silent: Slack sending the event again, a second person approving, the
-    bot re-reading the history after a restart.
+    catch-up after a restart finding a ✅ that was already handled.
 
     Parameters
     ----------
