@@ -38,11 +38,14 @@ comments don't count: `make loc`).
 | 1. Orders and exactly-once | Order and its states, SQLite store, approve → submit once to a fake supplier; tests for a resent event, two approvers, a restart, ten simultaneous approvals, a failed send. Exercise: the atomic claim | ~100 + ~100 (210) | done (#1) |
 | 2a. Tasks and the worker | Slack payloads → plain tasks (`/order`, `reaction_added`); one worker thread owns the database and handles tasks in arrival order; Slack behind a one-method interface (a fake in tests); a failed task is logged, the worker goes on; tests can't reach the network. Exercise: `reaction_task` | ~110 + ~60 (200) | done (#3) |
 | 2b. Slack wiring | `slack_bolt` in Socket Mode: handlers acknowledge and queue; the real poster (`chat_postMessage`); `make run`; a clean shutdown (stop taking events, finish queued tasks); the Slack app manifest and setup steps (README). Exercise: `SlackPoster.post`; tests dispatch fake payloads through bolt; check in real Slack how `/order` text arrives (escaped or not) before posting it back | ~75 + ~125 (200) | done (#4) |
-| 3a. Catch-up after a restart | The first task on every start: for each pending order, ask Slack who reacted (`reactions.get`), and send each ✅ found through the normal approval (the claim keeps it exactly-once); one call per pending order, not a re-read of channels; Slack's 429 "slow down" retried after Retry-After (slack_sdk's `RateLimitErrorRetryHandler`). Exercise: `SlackPoster.reactions` | ~50 + ~60 (108) | in review |
-| 3b. Failed posts | Retry failed Slack posts with back-off and repair what retries can't (see "Slack posts can fail" below): orders never posted (the catch-up already reports them), confirmations never posted. Temporary errors retried (back-off, then the catch-up, also run periodically); permanent ones (`not_in_channel`, `channel_not_found`, `is_archived`) and orders still failing after 1 hour (user, 2026-12-09): status `failed` and a DM to the requester; a rare duplicate post after a lost response accepted, no `channels:history`. From the review of #5 (2026-12-09): run the catch-up periodically too, so an order skipped on a rate limit is retried within minutes, not at the next restart; orders nobody approves expire after `ORDER_EXPIRY_DAYS` days (env var, default 7, listed in .env.example with a comment saying what it sets; user, 2026-12-09): status `expired`, a note in the order's thread, left out of the catch-up, so the pending list stays small | ~100 + ~80 | planned |
+| 3a. Catch-up after a restart | The first task on every start: for each pending order, ask Slack who reacted (`reactions.get`), and send each ✅ found through the normal approval (the claim keeps it exactly-once); one call per pending order, not a re-read of channels; Slack's 429 "slow down" retried after Retry-After (slack_sdk's `RateLimitErrorRetryHandler`). Exercise: `SlackPoster.reactions`. Review fixes: honest logs, no `channels:history` | ~80 + ~100 (180) | done (#5) |
+| 3b. Failed posts | Retry failed Slack posts with back-off and repair what retries can't (see "Slack posts can fail" below): orders never posted (the catch-up already reports them), confirmations never posted. Temporary errors retried with back-off; permanent ones (`not_in_channel`, `channel_not_found`, `is_archived`) and orders still failing after 1 hour (user, 2026-12-09): status `failed` and a DM to the requester; a rare duplicate post after a lost response accepted, no `channels:history`. Exercise: deciding whether a Slack error is temporary or permanent | ~100 + ~80 | planned |
+| 3c. The timer | A periodic catch-up (from the review of #5), so an order skipped on a rate limit, or a failed post, is retried within minutes, not at the next restart. Orders nobody approves expire after `ORDER_EXPIRY_DAYS` days (user, 2026-12-09; default 7): status `expired`, a note in the order's thread, left out of the catch-up, so the pending list stays small | ~60 + ~60 | planned |
+| 3d. Grace period and cancel | See "Order lifecycle" below. ✅ sets `approved` and `send_at`; the timer sends when it is due (`ORDER_SEND_DELAY_MINUTES`, default 5, 0 = at once); ❌ cancels a pending or approved order, by the requester, an approver of that order, or an admin (`ORDER_ADMINS`). Exercise: the catch-up's rule when it finds both ✅ and ❌ | ~80 + ~80 | planned |
+| 3e. Re-check at send time, urgent | Just before sending, re-read the message's reactions: ✅ removed meanwhile undoes the approval (also if removed during downtime), ❌ cancels; 🚨 + ✅ skips the wait | ~50 + ~60 | planned |
 | 4. Always on | systemd unit, a heartbeat or health log line, README "operating it" | ~40 + ~20 | planned |
 
-Total about 700–800 code lines, roughly two days. A proposal for the
+Total about 1,400 code lines (first estimate 700–800, before 3b–3e were added on 2026-12-09). A proposal for the
 posting can go out after PR 2b (a working bot) or PR 3 (catch-up, the
 posting's main pain point).
 
@@ -147,6 +150,45 @@ posting's main pain point).
   short outage gives duplicates, a long one loses events. Both need the
   same design: deduplicate on the order, and re-read state after a restart.
   The bot logs Slack's retry counter at DEBUG.
+- **Order lifecycle (user's ideas, 2026-12-09).** Between ✅ and the
+  supplier there were only seconds: no time to cancel. So a grace period,
+  like an e-mail's "undo send":
+
+  ```
+  pending ──✅──▶ approved ──(send_at passed)──▶ submitted
+     │               │
+     └──❌──▶ cancelled ◀──❌──┘
+  ```
+
+  - ✅ sets `approved` and stores `send_at = now + ORDER_SEND_DELAY_MINUTES`
+    (env var, default 5; 0 sends at once) in the database, not in a timer
+    in memory: a restart can't lose or mis-time it. The thread says "goes
+    to the supplier at 14:05 unless someone reacts ❌" (Slack's
+    `<!date^…>` shows each reader's local time).
+  - The timer sends due orders with the same atomic claim (approved →
+    submitted). Every transition out of a state is one conditional
+    UPDATE, so a ✅ and an ❌ at the same moment can't both win.
+  - Decide from the reactions on the message at send time, not from
+    events: re-read them just before sending. ✅ gone → back to pending
+    ("approval withdrawn"); ❌ present → cancelled. This also covers a ✅
+    removed while the bot was down; `reaction_removed` events, if
+    subscribed at all, only give instant feedback in the thread.
+  - Who may cancel (user): the requester, anyone who approved that
+    order, and admins listed in `ORDER_ADMINS` (env var, comma-separated
+    Slack user ids). Note: today anyone in the channel may approve;
+    restricting approval (e.g. `ORDER_APPROVERS`) is a separate decision.
+  - Urgent: 🚨 (`rotating_light`) doesn't approve on its own (or one
+    emoji would bypass approval); 🚨 + ✅, in either order, sends at once.
+    ❌ beats 🚨. After downtime, the catch-up handles urgent orders
+    first.
+  - Ambiguous after downtime (✅ and ❌ both present, order unknown, since
+    Slack doesn't say when each was added): cancel wins and the thread
+    says so. Not ordering is the safer failure; a person can re-order.
+  - A submitted order can't be cancelled by the bot: it replies "already
+    sent, please contact the supplier" (with a real supplier API, its
+    cancel call would go here).
+  - Every new setting goes into .env.example with a comment saying what
+    it sets and its default (user, 2026-12-09).
 - **Shutdown (review of #4).** systemd, `kill` and `docker stop` send
   SIGTERM, not Ctrl+C: both run the same clean shutdown (stop taking
   events, finish queued tasks). A second signal is ignored while
