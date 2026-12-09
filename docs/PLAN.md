@@ -137,6 +137,14 @@ posting's main pain point).
   then needed only to re-link an order whose message id wasn't saved;
   check in PR 3 whether that case is worth the `channels:history`
   permission (least privilege).
+- **Slack resends missed events, for a few minutes (seen in real Slack,
+  2026-12-09).** A ✅ added while the bot was down arrived as a live event
+  about a minute after the restart, after the catch-up had already sent the
+  order; the claim ignored it ("already submitted"). Slack retries an event
+  it couldn't deliver a few times over a few minutes, then drops it: a
+  short outage gives duplicates, a long one loses events. Both need the
+  same design: deduplicate on the order, and re-read state after a restart.
+  The bot logs Slack's retry counter at DEBUG.
 - **Shutdown (review of #4).** systemd, `kill` and `docker stop` send
   SIGTERM, not Ctrl+C: both run the same clean shutdown (stop taking
   events, finish queued tasks). A second signal is ignored while

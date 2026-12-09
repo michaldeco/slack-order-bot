@@ -12,7 +12,7 @@ import signal
 from collections.abc import Callable
 from typing import Any
 
-from slack_bolt import Ack, App
+from slack_bolt import Ack, App, BoltRequest
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 from slack_sdk import WebClient
 from slack_sdk.http_retry.builtin_handlers import RateLimitErrorRetryHandler
@@ -154,15 +154,21 @@ def register(app: App, submit: Callable[[Task], None]) -> None:
         ack()
 
     @app.event("reaction_added")
-    def on_reaction(event: dict[str, Any]) -> None:
+    def on_reaction(event: dict[str, Any], request: BoltRequest) -> None:
         """A reaction on any message the bot can see: queue it.
 
         Every reaction comes here, not only ✅; the worker decides what
-        approves an order. bolt acknowledges events itself.
+        approves an order. bolt acknowledges events itself. Slack resends
+        an event it couldn't deliver (the bot was down) for a few minutes,
+        so the same reaction may arrive twice, or after the catch-up has
+        handled it; the claim on the order makes that harmless.
         """
         task = reaction_task(event)
         ts = event["item"].get("ts")  # files have none
-        logger.debug("reaction %s by %s on %s", event["reaction"], event["user"], ts)
+        # Slack's retry counter; bolt copies it into this header in Socket Mode too.
+        retry = request.headers.get("x-slack-retry-num", [])
+        resent = f" (resent by Slack, retry {retry[0]})" if retry else ""
+        logger.debug("reaction %s by %s on %s%s", event["reaction"], event["user"], ts, resent)
         if task is None:
             return
         try:

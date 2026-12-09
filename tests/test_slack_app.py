@@ -1,3 +1,4 @@
+import logging
 import queue
 from typing import cast
 
@@ -41,8 +42,8 @@ def closed_queue(task):
     raise queue.ShutDown
 
 
-def send(app, body):
-    return app.dispatch(BoltRequest(body=body, mode="socket_mode"))
+def send(app, body, headers=None):
+    return app.dispatch(BoltRequest(body=body, mode="socket_mode", headers=headers))
 
 
 def order_command(text):
@@ -139,3 +140,11 @@ def test_the_poster_reads_who_reacted_with_what():
 def test_a_message_without_reactions_has_none():
     client = FakeClient()
     assert SlackPoster(cast(WebClient, client)).reactions("C1", "1765190000.000200") == {}
+
+
+def test_a_reaction_resent_by_slack_is_logged_as_such(app, queued, caplog):
+    item = {"type": "message", "channel": "C1", "ts": "1765190000.000100"}
+    with caplog.at_level(logging.DEBUG, logger="order_bot"):
+        send(app, reaction(item), headers={"x-slack-retry-num": ["1"]})
+    assert "(resent by Slack, retry 1)" in caplog.text
+    assert len(queued) == 1  # queued as usual: the claim makes it harmless

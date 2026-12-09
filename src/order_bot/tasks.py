@@ -56,9 +56,10 @@ class Reaction:
 class CatchUp:
     """The bot has (re)started: find approvals it missed while it was down.
 
-    Reactions added while the bot is down are never delivered to it (Socket
-    Mode sends events only to a connected bot), but they stay on the
-    messages. Queued once at startup, before Slack's events: the worker
+    Slack retries an event it couldn't deliver only for a few minutes
+    (seen in real Slack: a ✅ added while the bot was down arrived again
+    about a minute later), so after a longer outage it is gone; but the
+    reaction stays on the message. Queued once at startup, before Slack's events: the worker
     re-checks every pending order first, and live events follow in order.
     """
 
