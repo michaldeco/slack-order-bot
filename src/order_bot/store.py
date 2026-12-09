@@ -198,6 +198,20 @@ class Store:
         ).fetchone()
         return None if row is None else _order(row)
 
+    def pending_orders(self) -> list[Order]:
+        """Orders still waiting for approval, oldest first.
+
+        Returns
+        -------
+        list of Order
+            Every pending order, including any the bot never managed to
+            post (message_ts None).
+        """
+        rows = self.db.execute(
+            "SELECT * FROM orders WHERE status = ? ORDER BY id", (Status.PENDING,)
+        ).fetchall()
+        return [_order(row) for row in rows]
+
     def submit_once(self, order_id: int) -> bool:
         """Send the order to the supplier unless it was sent already.
 

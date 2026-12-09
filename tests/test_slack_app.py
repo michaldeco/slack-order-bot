@@ -101,6 +101,20 @@ class FakeClient:
         self.calls.append(kwargs)
         return {"ok": True, "channel": kwargs["channel"], "ts": "1765190000.000100"}
 
+    def reactions_get(self, **kwargs):
+        self.calls.append(kwargs)
+        message = {"type": "message", "text": "Order #1: cable", "ts": kwargs["timestamp"]}
+        if kwargs["timestamp"] == REACTED:
+            message["reactions"] = [
+                {"name": "white_check_mark", "users": ["U1", "U2"], "count": 2},
+                {"name": "eyes", "users": ["U3"], "count": 1},
+            ]
+        return {"ok": True, "type": "message", "channel": kwargs["channel"], "message": message}
+
+
+REACTED = "1765190000.000100"
+"""A message FakeClient shows with reactions; any other has none."""
+
 
 def test_the_poster_posts_to_a_channel_and_returns_the_ts():
     client = FakeClient()
@@ -113,3 +127,15 @@ def test_the_poster_replies_in_a_thread():
     client = FakeClient()
     SlackPoster(cast(WebClient, client)).post("C1", "sent", thread_ts="1765190000.000100")
     assert client.calls[0]["thread_ts"] == "1765190000.000100"
+
+
+def test_the_poster_reads_who_reacted_with_what():
+    client = FakeClient()
+    reactions = SlackPoster(cast(WebClient, client)).reactions("C1", REACTED)
+    assert reactions == {"white_check_mark": ["U1", "U2"], "eyes": ["U3"]}
+    assert client.calls == [{"channel": "C1", "timestamp": REACTED, "full": True}]
+
+
+def test_a_message_without_reactions_has_none():
+    client = FakeClient()
+    assert SlackPoster(cast(WebClient, client)).reactions("C1", "1765190000.000200") == {}

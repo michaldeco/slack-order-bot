@@ -13,15 +13,15 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import Protocol
 
-from order_bot.approval import approval_request, approve
+from order_bot.approval import APPROVAL_REACTION, approval_request, approve
 from order_bot.store import Store
-from order_bot.tasks import NewOrder, Reaction, Task
+from order_bot.tasks import CatchUp, NewOrder, Reaction, Task
 
 logger = logging.getLogger(__name__)
 
 
 class Slack(Protocol):
-    """What the worker needs from Slack: posting a message."""
+    """What the worker needs from Slack: posting messages, reading reactions."""
 
     def post(self, channel: str, text: str, thread_ts: str | None = None) -> str:
         """Post a message and return its `ts` (Slack's id of the message).
@@ -44,6 +44,24 @@ class Slack(Protocol):
         """
         ...
 
+    def reactions(self, channel: str, ts: str) -> dict[str, list[str]]:
+        """Who has reacted to a message, and with what.
+
+        Parameters
+        ----------
+        channel
+            Slack's id of the message's channel.
+        ts
+            Slack's id of the message.
+
+        Returns
+        -------
+        dict of str to list of str
+            Emoji name (e.g. "white_check_mark") to the ids of the people
+            who reacted with it; empty if nobody has reacted.
+        """
+        ...
+
 
 def handle(store: Store, slack: Slack, task: Task) -> None:
     """Do one task.
@@ -55,8 +73,9 @@ def handle(store: Store, slack: Slack, task: Task) -> None:
     slack
         Where messages go.
     task
-        A new order (save it, post it for approval) or a reaction (approve
-        the order if it is a first ✅, and reply in its thread).
+        A new order (save it, post it for approval), a reaction (approve
+        the order if it is a first ✅, and reply in its thread), or a
+        catch-up after a restart (see `catch_up`).
     """
     match task:
         case NewOrder(channel, user, text):
@@ -69,6 +88,45 @@ def handle(store: Store, slack: Slack, task: Task) -> None:
             reply = approve(store, channel, message_ts, reaction, user)
             if reply is not None:
                 slack.post(channel, reply, thread_ts=message_ts)
+        case CatchUp():
+            catch_up(store, slack)
+
+
+def catch_up(store: Store, slack: Slack) -> None:
+    """Approve the pending orders that got a ✅ while the bot was down.
+
+    Re-reads the current state instead of replaying missed events: one call
+    per pending order, not a re-read of whole channels (no burst against
+    Slack's rate limits after a restart). Each ✅ found goes through the
+    same path as a live one, so the exactly-once claim still decides: an
+    order approved twice, or approved live while this runs, is sent once.
+
+    Parameters
+    ----------
+    store
+        The bot's database.
+    slack
+        Where reactions are read and confirmations posted.
+    """
+    orders = store.pending_orders()
+    logger.info("catch-up: checking %d pending order(s)", len(orders))
+    for order in orders:
+        if order.message_ts is None:
+            # Saved but never posted (a failed post): nobody could approve
+            # it. Re-posting is the next step (docs/PLAN.md, PR 3b).
+            logger.warning("catch-up: order #%d was never posted", order.id)
+            continue
+        try:
+            approvers = slack.reactions(order.channel, order.message_ts).get(APPROVAL_REACTION, [])
+            logger.debug("catch-up: order #%d has ✅ from %s", order.id, approvers or "nobody")
+            for user in approvers:
+                handle(
+                    store, slack, Reaction(order.channel, order.message_ts, APPROVAL_REACTION, user)
+                )
+        except Exception:
+            # One unreadable message (deleted, the bot removed from the
+            # channel) must not stop the catch-up for the other orders.
+            logger.exception("catch-up: order #%d could not be checked", order.id)
 
 
 class Worker:

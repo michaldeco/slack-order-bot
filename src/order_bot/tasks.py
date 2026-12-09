@@ -52,7 +52,18 @@ class Reaction:
     user: str
 
 
-type Task = NewOrder | Reaction
+@dataclass(frozen=True)
+class CatchUp:
+    """The bot has (re)started: find approvals it missed while it was down.
+
+    Reactions added while the bot is down are never delivered to it (Socket
+    Mode sends events only to a connected bot), but they stay on the
+    messages. Queued once at startup, before Slack's events: the worker
+    re-checks every pending order first, and live events follow in order.
+    """
+
+
+type Task = NewOrder | Reaction | CatchUp
 """Anything the worker handles."""
 
 

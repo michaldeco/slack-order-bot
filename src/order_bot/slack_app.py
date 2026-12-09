@@ -15,12 +15,20 @@ from typing import Any
 from slack_bolt import Ack, App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 from slack_sdk import WebClient
+from slack_sdk.http_retry.builtin_handlers import RateLimitErrorRetryHandler
 
-from order_bot.tasks import Task, order_task, reaction_task
+from order_bot.tasks import CatchUp, Task, order_task, reaction_task
 from order_bot.worker import Worker
 
 DEFAULT_DB = "order-bot.sqlite3"
 """The database file when ORDER_BOT_DB is not set (in the working directory)."""
+
+RATE_LIMIT_RETRIES = 3
+"""How often a call Slack refused with "slow down" (HTTP 429) is retried.
+
+Each retry first waits as long as Slack's Retry-After header says. The
+worker does one call at a time, so waiting delays the queue, never floods.
+"""
 
 USAGE = "What should I order? For example: `/order 20 m cable 3x2.5`"
 RESTARTING = "The bot is restarting, please try again in a minute."
@@ -60,6 +68,48 @@ class SlackPoster:
         """
         response = self.client.chat_postMessage(channel=channel, text=text, thread_ts=thread_ts)
         return response["ts"]
+
+    def reactions(self, channel: str, ts: str) -> dict[str, list[str]]:
+        """Who has reacted to a message, and with what (see `Slack.reactions`).
+
+        Example
+        -------
+         {
+             "ok": True,
+             "type": "message",
+             "channel": "C0123ABCD",
+             "message": {
+                 "type": "message",
+                 "text": "Order #3: cable ...",
+                 "ts": "1765190000.000100",
+                 "reactions": [
+                     {"name": "white_check_mark", "users": ["U1", "U2"], "count": 2},
+                     {"name": "eyes", "users": ["U3"], "count": 1},
+                 ],
+             },
+         }
+
+        Parameters
+        ----------
+        channel
+            Slack's id of the message's channel.
+        ts
+            Slack's id of the message.
+
+        Returns
+        -------
+        dict of str to list of str
+            Emoji name to the ids of the people who reacted with it.
+        """
+        # full=True: without it, Slack may cut the list of people short.
+        response = self.client.reactions_get(channel=channel, timestamp=ts, full=True)
+
+        # A message nobody has reacted to has no "reactions" key at all.
+        reactions_map = {
+            item["name"]: item["users"] for item in response["message"].get("reactions", [])
+        }
+
+        return reactions_map
 
 
 def register(app: App, submit: Callable[[Task], None]) -> None:
@@ -119,7 +169,7 @@ def register(app: App, submit: Callable[[Task], None]) -> None:
             submit(task)
         except queue.ShutDown:
             # The reaction stays on the message: the catch-up after the
-            # restart finds it (PR 3).
+            # restart finds it.
             logger.warning("reaction during shutdown, left for the catch-up: %s", task)
 
 
@@ -154,7 +204,7 @@ def main() -> None:
     Shutting down: the Slack connection closes first (no new events), then
     the worker finishes the tasks already queued. A command arriving
     meanwhile is answered "restarting, try again"; a reaction is left for
-    the catch-up after the restart.
+    the catch-up after the restart, which runs first thing on every start.
     """
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -164,12 +214,16 @@ def main() -> None:
     logging.getLogger("order_bot").setLevel(os.environ.get("LOG_LEVEL", "INFO").upper())
     bot_token, app_token = required_env("SLACK_BOT_TOKEN"), required_env("SLACK_APP_TOKEN")
     app = App(token=bot_token)
+    app.client.retry_handlers.append(RateLimitErrorRetryHandler(max_retry_count=RATE_LIMIT_RETRIES))
     worker = Worker(os.environ.get("ORDER_BOT_DB", DEFAULT_DB), SlackPoster(app.client))
     register(app, worker.submit)
     handler = SocketModeHandler(app, app_token)
     # systemd, kill and docker stop send SIGTERM: shut down as for Ctrl+C.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     worker.start()
+    # Before connecting to Slack: the catch-up is the first task, so live
+    # events queue behind it and run in order.
+    worker.submit(CatchUp())
     try:
         handler.start()  # blocks until Ctrl+C or SIGTERM
     except KeyboardInterrupt:
