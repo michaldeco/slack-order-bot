@@ -22,9 +22,15 @@ build-backend = "uv_build"
 # The package is order_bot (shorter than the project name).
 module-name = "order_bot"
 
+[tool.uv.sources]
+# pr-size (`make loc`), from GitHub, not PyPI. Pinned to a release tag:
+# upgrade deliberately (change the tag, then `uv lock --upgrade-package dev-tools`).
+dev-tools = { git = "https://github.com/michaldeco/dev-tools", rev = "v0.1.0" }
+
 [dependency-groups]
 dev = [
     "black>=26.10.1",
+    "dev-tools",
     "interrogate>=1.7.0",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
@@ -68,7 +74,7 @@ convention = "numpy"
 
 [tool.mypy]
 python_version = "3.14"
-files = ["src", "tests", "scripts"]
+files = ["src", "tests"]
 # Also check the bodies of functions without annotations (all the tests).
 check_untyped_defs = true
 
@@ -78,7 +84,7 @@ module = "order_bot.*"
 disallow_untyped_defs = true
 
 [tool.pytest.ini_options]
-testpaths = ["src", "tests", "scripts"]
+testpaths = ["src", "tests"]
 # Run the Examples sections of docstrings as tests, so they stay true.
 addopts = "--doctest-modules"
 
