@@ -15,7 +15,7 @@ format: ## Fix what ruff can fix (e.g. import order), then format with black
 
 lint: ## Check code with ruff and docstring coverage with interrogate, without changing files
 	uv run ruff check .
-	uv run interrogate src scripts
+	uv run interrogate src
 
 format-check: ## Check formatting with black, without changing files
 	uv run black --check .
@@ -26,7 +26,7 @@ typecheck: ## Check type hints with mypy
 validate: lint format-check typecheck test ## Lint, check formatting and types, run the tests: run before committing
 
 loc: ## Changed code lines on this branch against main (PR size; docs and docstrings don't count)
-	uv run python scripts/code_lines.py
+	uv run pr-size
 
 run: ## Run the bot (Socket Mode; tokens from .env, see .env.example); make run LOG_LEVEL=DEBUG logs every event
 	uv run --env-file .env order-bot
