@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Protocol
 
 from order_bot.approval import APPROVAL_REACTION, approval_request, approve
-from order_bot.store import Status, Store
+from order_bot.store import Store
 from order_bot.tasks import CatchUp, NewOrder, Reaction, Task
 
 logger = logging.getLogger(__name__)
@@ -87,7 +87,16 @@ def handle(store: Store, slack: Slack, task: Task) -> None:
         case Reaction(channel, message_ts, reaction, user):
             reply = approve(store, channel, message_ts, reaction, user)
             if reply is not None:
-                slack.post(channel, reply, thread_ts=message_ts)
+                try:
+                    slack.post(channel, reply, thread_ts=message_ts)
+                except Exception:
+                    # Say which side of the commit it failed on: the
+                    # supplier has the order, only the confirmation is
+                    # missing (re-posting it: docs/PLAN.md, PR 3b).
+                    sent = store.order_by_message(channel, message_ts)
+                    order_id = sent.id if sent else "?"
+                    logger.error("order #%s was sent, but its confirmation failed", order_id)
+                    raise
         case CatchUp():
             catch_up(store, slack)
 
@@ -133,17 +142,18 @@ def catch_up(store: Store, slack: Slack) -> None:
             logger.debug("details", exc_info=True)
             continue
         logger.debug("catch-up: order #%d has ✅ from %s", order.id, approvers or "nobody")
+        if not approvers:
+            continue
+        # The first approver is enough: the order is pending, so the first
+        # ✅ claims it and any further one could only fail the claim.
         try:
-            for user in approvers:
-                handle(
-                    store, slack, Reaction(order.channel, order.message_ts, APPROVAL_REACTION, user)
-                )
+            handle(
+                store,
+                slack,
+                Reaction(order.channel, order.message_ts, APPROVAL_REACTION, approvers[0]),
+            )
         except Exception:
-            # Say what really happened: if the claim went through, the
-            # supplier has the order and only the confirmation is missing.
-            sent = store.order(order.id).status is Status.SUBMITTED
-            what = "was sent, but its confirmation failed" if sent else "could not be approved"
-            logger.exception("catch-up: order #%d %s", order.id, what)
+            logger.exception("catch-up: approving order #%d failed", order.id)
 
 
 class Worker:

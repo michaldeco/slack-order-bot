@@ -148,3 +148,12 @@ def test_a_failed_confirmation_in_the_catch_up_says_the_order_was_sent(store, sl
     handle(store, slack, CatchUp())
     assert len(store.supplier_orders()) == 1
     assert "order #1 was sent, but its confirmation failed" in caplog.text
+
+
+def test_a_failed_live_confirmation_says_the_order_was_sent(store, slack, caplog):
+    ts = place(store, slack)
+    slack.failures = 1  # the confirmation post fails
+    with pytest.raises(ConnectionError):
+        handle(store, slack, Reaction("C1", ts, APPROVAL_REACTION, "U2"))
+    assert len(store.supplier_orders()) == 1
+    assert "order #1 was sent, but its confirmation failed" in caplog.text
