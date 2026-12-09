@@ -63,3 +63,6 @@ pending orders at startup.
 - `/order <!channel> test & <b>`: the order is shown exactly as typed,
   and nobody is notified (see "User text in the bot's messages" in
   docs/PLAN.md).
+- Catch-up: `/order` something, stop the bot (Ctrl+C), react with ✅, and
+  start it again: the confirmation appears within seconds of the start
+  (the log shows "catch-up: checking 1 pending order(s)").

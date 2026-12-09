@@ -18,8 +18,7 @@ oauth_config:
     bot:
       - commands # receive /order
       - chat:write # post orders and confirmations
-      - reactions:read # receive reaction_added events
-      - channels:history # read a channel's history (catch-up after downtime, PR 3)
+      - reactions:read # receive reaction_added events, and reactions.get in the catch-up
 settings:
   event_subscriptions:
     bot_events:

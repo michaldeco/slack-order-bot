@@ -94,3 +94,11 @@ def test_simultaneous_submissions_send_once(tmp_path):
 
     assert sorted(results) == [False] * (workers - 1) + [True]
     assert Store(path).supplier_orders() == [(order.id, "cable")]
+
+
+def test_pending_orders_oldest_first_without_submitted_ones(store):
+    first = store.add_order("C1", "U1", "cable")
+    sent = store.add_order("C1", "U1", "sockets")
+    third = store.add_order("C1", "U1", "breakers")
+    store.submit_once(sent.id)
+    assert [order.id for order in store.pending_orders()] == [first.id, third.id]

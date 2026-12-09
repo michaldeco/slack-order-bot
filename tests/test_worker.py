@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 
 from order_bot.approval import APPROVAL_REACTION
-from order_bot.tasks import NewOrder, Reaction
+from order_bot.tasks import CatchUp, NewOrder, Reaction
 from order_bot.worker import Worker, handle
 from tests.fakes import FakeSlack
 
@@ -87,3 +87,73 @@ def test_a_new_order_is_logged_when_placed_and_posted(store, slack, caplog):
     ts = place(store, slack)
     assert "order #1 placed by U1 in C1: '20 m cable'" in caplog.text
     assert f"order #1 posted as message {ts}" in caplog.text
+
+
+def test_a_check_added_while_down_is_approved_by_the_catch_up(store, slack):
+    ts = place(store, slack)
+    slack.reactions_on[ts] = {APPROVAL_REACTION: ["U2"], "eyes": ["U3"]}
+    handle(store, slack, CatchUp())
+    assert len(store.supplier_orders()) == 1
+    reply = slack.posts[-1]
+    assert reply.thread_ts == ts and "<@U2>" in reply.text
+
+
+def test_two_checks_found_by_the_catch_up_send_once(store, slack):
+    ts = place(store, slack)
+    slack.reactions_on[ts] = {APPROVAL_REACTION: ["U2", "U3"]}
+    handle(store, slack, CatchUp())
+    assert len(store.supplier_orders()) == 1
+    assert len(slack.posts) == 2  # the order and one confirmation
+
+
+def test_the_catch_up_ignores_other_emoji_and_submitted_orders(store, slack):
+    waiting = place(store, slack)
+    sent = place(store, slack)
+    handle(store, slack, Reaction("C1", sent, APPROVAL_REACTION, "U2"))
+    slack.reactions_on = {waiting: {"eyes": ["U3"]}, sent: {APPROVAL_REACTION: ["U2"]}}
+    posts = len(slack.posts)
+    handle(store, slack, CatchUp())
+    assert len(store.supplier_orders()) == 1 and len(slack.posts) == posts
+
+
+def test_an_unreadable_message_does_not_stop_the_catch_up(store, slack, caplog):
+    deleted = place(store, slack)
+    ts = place(store, slack)
+    slack.unreadable.add(deleted)
+    slack.reactions_on[ts] = {APPROVAL_REACTION: ["U2"]}
+    handle(store, slack, CatchUp())
+    assert [order_id for order_id, _ in store.supplier_orders()] == [2]
+    assert "order #1 could not be checked: message_not_found" in caplog.text
+
+
+def test_an_order_never_posted_is_reported_by_the_catch_up(store, slack, caplog):
+    slack.failures = 1
+    with pytest.raises(ConnectionError):
+        place(store, slack)
+    handle(store, slack, CatchUp())
+    assert "order #1 was never posted" in caplog.text
+
+
+def test_the_catch_up_logs_what_it_found(store, slack, caplog):
+    place(store, slack)
+    with caplog.at_level(logging.DEBUG, logger="order_bot"):
+        handle(store, slack, CatchUp())
+    assert "order #1 has ✅ from nobody" in caplog.text
+
+
+def test_a_failed_confirmation_in_the_catch_up_says_the_order_was_sent(store, slack, caplog):
+    ts = place(store, slack)
+    slack.reactions_on[ts] = {APPROVAL_REACTION: ["U2"]}
+    slack.failures = 1  # the confirmation post fails
+    handle(store, slack, CatchUp())
+    assert len(store.supplier_orders()) == 1
+    assert "order #1 was sent, but its confirmation failed" in caplog.text
+
+
+def test_a_failed_live_confirmation_says_the_order_was_sent(store, slack, caplog):
+    ts = place(store, slack)
+    slack.failures = 1  # the confirmation post fails
+    with pytest.raises(ConnectionError):
+        handle(store, slack, Reaction("C1", ts, APPROVAL_REACTION, "U2"))
+    assert len(store.supplier_orders()) == 1
+    assert "order #1 was sent, but its confirmation failed" in caplog.text

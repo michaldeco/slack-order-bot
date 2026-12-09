@@ -1,4 +1,4 @@
-"""A stand-in for Slack in tests: records what the bot posts."""
+"""A stand-in for Slack in tests: records what the bot posts, serves reactions."""
 
 from dataclasses import dataclass, field
 
@@ -20,6 +20,10 @@ class FakeSlack:
 
     posts: list[Post] = field(default_factory=list)
     failures: int = 0  # how many posts fail before posting works
+    # Reactions per message ts, as Slack.reactions returns them; a ts listed
+    # in `unreadable` raises instead (a deleted message).
+    reactions_on: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+    unreadable: set[str] = field(default_factory=set)
 
     @staticmethod
     def ts(number: int) -> str:
@@ -33,3 +37,8 @@ class FakeSlack:
         ts = self.ts(len(self.posts) + 1)
         self.posts.append(Post(channel, text, thread_ts, ts))
         return ts
+
+    def reactions(self, channel: str, ts: str) -> dict[str, list[str]]:
+        if ts in self.unreadable:
+            raise LookupError("message_not_found")
+        return self.reactions_on.get(ts, {})
