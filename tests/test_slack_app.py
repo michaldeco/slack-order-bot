@@ -145,3 +145,10 @@ def test_a_reaction_resent_by_slack_is_logged_as_such(app, queued, caplog):
         send(app, reaction(item), headers={"x-slack-retry-num": ["1"]})
     assert "(resent by Slack, retry 1)" in caplog.text
     assert len(queued) == 1  # queued as usual: the claim makes it harmless
+
+
+def test_a_first_delivery_is_not_logged_as_resent(app, queued, caplog):
+    item = {"type": "message", "channel": "C1", "ts": MESSAGE}
+    with caplog.at_level(logging.DEBUG, logger="order_bot"):
+        send(app, reaction(item), headers={"x-slack-retry-num": ["0"]})
+    assert "reaction white_check_mark" in caplog.text and "resent" not in caplog.text

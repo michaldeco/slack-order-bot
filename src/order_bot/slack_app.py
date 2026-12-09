@@ -166,8 +166,10 @@ def register(app: App, submit: Callable[[Task], None]) -> None:
         task = reaction_task(event)
         ts = event["item"].get("ts")  # files have none
         # Slack's retry counter; bolt copies it into this header in Socket Mode too.
-        retry = request.headers.get("x-slack-retry-num", [])
-        resent = f" (resent by Slack, retry {retry[0]})" if retry else ""
+        # Socket Mode sends "0" on the first delivery too (seen in real
+        # Slack, 2026-12-09); only 1 or more means a resend.
+        retry = int(request.headers.get("x-slack-retry-num", ["0"])[0])
+        resent = f" (resent by Slack, retry {retry})" if retry else ""
         logger.debug("reaction %s by %s on %s%s", event["reaction"], event["user"], ts, resent)
         if task is None:
             return
